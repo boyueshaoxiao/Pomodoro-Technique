@@ -1,0 +1,4 @@
+# 静态链接 MSVC 运行库：打出来的 exe 不依赖 VCRUNTIME140.dll / MSVCP140.dll，
+# 目标机器即使没装 VC++ 运行库也能直接双击运行（绿色免安装的前提）。
+[build]
+rustflags = ["-C", "target-feature=+crt-static"]

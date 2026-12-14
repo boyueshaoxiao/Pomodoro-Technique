@@ -1,0 +1,10 @@
+[
+  {"value":"p01","label":"P01 · 主窗口 / 专注计时","url":"../原型/番茄时钟-prototype.html#p01","w":1120,"h":720},
+  {"value":"p02","label":"P02 · 主窗口 / 休息阶段","url":"../原型/番茄时钟-prototype.html#p02","w":1120,"h":720},
+  {"value":"p03","label":"P03 · 提醒列表","url":"../原型/番茄时钟-prototype.html#p03","w":1120,"h":720},
+  {"value":"p04","label":"P04 · 新建提醒","url":"../原型/番茄时钟-prototype.html#p04","w":1120,"h":720},
+  {"value":"p05","label":"P05 · 桌面强提醒弹窗","url":"../原型/番茄时钟-prototype.html#p05","w":1120,"h":720},
+  {"value":"p06","label":"P06 · 托盘右键菜单","url":"../原型/番茄时钟-prototype.html#p06","w":1120,"h":720},
+  {"value":"p07","label":"P07 · 统计","url":"../原型/番茄时钟-prototype.html#p07","w":1120,"h":720},
+  {"value":"p08","label":"P08 · 设置","url":"../原型/番茄时钟-prototype.html#p08","w":1120,"h":720}
+]

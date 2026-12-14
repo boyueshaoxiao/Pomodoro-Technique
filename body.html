@@ -1,0 +1,488 @@
+<h1>番茄时钟 · 事件提醒桌面应用 产品需求文档</h1>
+
+<section>
+  <h2>1. 项目信息</h2>
+  <table>
+    <tbody>
+      <tr><th style="width:16%">项目名称</th><td>番茄时钟（TomatoClock）—— 桌面事件提醒应用</td></tr>
+      <tr><th>文档版本</th><td>v0.1（初稿）</td></tr>
+      <tr><th>需求来源</th><td>用户口述需求：Rust 技术栈、自定义日期/时间/提醒频率、扁平化美观 UI、托盘常驻、右下角强提醒弹窗 + 提示音、弹窗必须手动关闭</td></tr>
+      <tr><th>目标平台</th><td>Windows 10 1809 及以上 / Windows 11（x64，优先）；macOS 12+、Linux 作为后续可移植目标</td></tr>
+      <tr><th>工程目录</th><td><code>D:\github</code>（本 PRD 位于 <code>D:\github\番茄时钟</code>）</td></tr>
+      <tr><th>交付物</th><td>PRD（本文档）、可交互原型 <code>番茄时钟/原型/番茄时钟-prototype.html</code></td></tr>
+      <tr><th>文档状态</th><td>业务规则已按需求方描述固化；标注「待确认」的条目需在产品评审时裁定，不影响开发启动</td></tr>
+    </tbody>
+  </table>
+  <h3>版本记录</h3>
+  <table>
+    <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th style="width:20%">作者</th><th>变更内容</th></tr></thead>
+    <tbody>
+      <tr><td>v0.1</td><td>2026-12-10</td><td>产品</td><td>首版：番茄计时、事件提醒、托盘常驻、强提醒弹窗、统计与设置；含技术方案与验收场景</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>2. 需求背景与目标</h2>
+  <p><strong>背景。</strong>现有番茄钟工具多为网页版或移动端应用，网页标签页一关即失效，移动端提醒在电脑办公场景中容易被忽略；Windows 自带提醒依赖系统通知，几秒后自动消失，用户离开座位即遗漏。用户需要一个常驻系统托盘、能在桌面右下角持续显示直到被手动确认的提醒工具，同时把番茄工作法与日常事件提醒合并到一个应用里。</p>
+  <p><strong>目标。</strong></p>
+  <ul>
+    <li>用一个 Rust 单文件安装包替代"番茄钟 + 日历提醒 + 系统闹钟"的组合，空闲常驻内存与 CPU 占用低。</li>
+    <li>提醒可以在任意日期、任意时间、按任意频率重复；到点必定可见、可听，且只有在用户主动确认后才会消失。</li>
+    <li>界面扁平、克制，深色/浅色都可用，不与办公软件抢注意力。</li>
+  </ul>
+  <p><strong>成功判据。</strong>连续使用 7 天后：提醒触发率 100%（到点必有弹窗）、弹窗被遗漏（未确认却被关闭）次数为 0、用户无需打开主窗口即可完成"看时间 / 暂停 / 新建提醒"三件事。</p>
+</section>
+
+<section>
+  <h2>3. 用户与使用场景</h2>
+  <p><strong>目标用户。</strong>长时间在电脑前工作的个人用户（研发、设计、文字工作者、学生），单机单用户，无账号体系、无多人协作、无云端数据。</p>
+  <table>
+    <thead><tr><th style="width:18%">场景</th><th style="width:30%">触发条件</th><th>用户行为与期望</th></tr></thead>
+    <tbody>
+      <tr><td>专注工作</td><td>开始一天工作，启动应用</td><td>点击开始，25 分钟专注；只在托盘看剩余时间，不被打扰；结束时被提醒休息</td></tr>
+      <tr><td>习惯提醒</td><td>久坐、喝水、护眼、吃药等周期性事项</td><td>设置"每 2 小时"或"每天 21:00"，长期有效，无需每天重建</td></tr>
+      <tr><td>单次事件</td><td>会议、预约、缴费、抢票</td><td>指定某天某时，提前 5 分钟先提示一次，正式时刻再提醒一次</td></tr>
+      <tr><td>离开座位</td><td>人不在电脑前，提醒到点</td><td>回到座位后弹窗仍在原地等待确认，且已伴随提示音，不会凭空消失</td></tr>
+      <tr><td>会议/演示</td><td>全屏共享或投屏</td><td>不希望弹窗打断；可临时开免打扰，结束后补一次汇总提醒</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>4. 范围界定</h2>
+  <table>
+    <thead><tr><th style="width:16%">类别</th><th>内容</th></tr></thead>
+    <tbody>
+      <tr><td>本期做</td><td>番茄计时（专注/短休/长休、自动流转、任务名）、事件提醒（自定义日期时间与重复频率、提前提醒、提示音）、系统托盘常驻与菜单、右下角强提醒弹窗、提示音、今日与本周统计、设置项、本地数据存储与导出</td></tr>
+      <tr><td>本期不做</td><td>账号与云端同步、多端协同、团队共享、日历订阅（ICS 导入导出）、系统级闹钟、移动端、AI 建议、白噪音</td></tr>
+      <tr><td>后续可扩展</td><td>Windows 专注助手/勿扰联动、日历订阅、任务清单与番茄绑定、全局快捷键、深色自动切换、便携版</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>5. 关键业务规则（唯一口径）</h2>
+  <p>下列规则为全文档权威口径，其他章节引用编号，不重复定义。</p>
+  <table>
+    <thead><tr><th style="width:8%">编号</th><th style="width:22%">规则</th><th>口径说明</th></tr></thead>
+    <tbody>
+      <tr><td>K1</td><td>时间基准</td><td>所有时间以本机本地时区解释与展示（默认 Asia/Shanghai），落库为 UTC 时间戳 + 触发时区偏移；跨时区修改系统时区时，重复提醒按"本地墙钟时间"重新计算下次触发，已生成的单次提醒不移动（待确认，见附录 C-03）。</td></tr>
+      <tr><td>K2</td><td>弹窗不自动关闭</td><td>提醒弹窗（含番茄阶段结束）不设自动关闭倒计时、不淡出、不可被系统通知替代；只有用户点击「我已知晓」或关闭按钮才销毁。设置中的"自动关闭"默认关闭，且标注为不推荐。</td></tr>
+      <tr><td>K3</td><td>一次一条</td><td>多条提醒同时到期时按到期时间升序排队，同一时刻只显示一个弹窗；关闭后 400ms 显示下一条，弹窗顶部显示"还有 N 条提醒等待显示"。</td></tr>
+      <tr><td>K4</td><td>免打扰</td><td>免打扰时段内到期的提醒不弹窗、不出声，记录状态为"静默"；时段结束后补弹一次并标注"已延迟 X 分钟"。免打扰不改变提醒的下次触发时间。</td></tr>
+      <tr><td>K5</td><td>休眠补偿</td><td>系统休眠/锁屏/睡眠期间到期的提醒不丢弃。恢复后 2 秒内补弹，弹窗标注延迟时长；补偿只执行一次，重启不重复弹（依赖 K6）。</td></tr>
+      <tr><td>K6</td><td>触发幂等</td><td>每条提醒的每次到期生成唯一 occurrence 记录，先落库 fired 状态再弹窗；重启或重复 tick 不会对同一 occurrence 二次弹窗。</td></tr>
+      <tr><td>K7</td><td>重复顺延</td><td>下次触发 = 按规则推进到"晚于当前时间"的第一个有效时间点。每月 31 日在无该日期的月份取当月最后一天；2 月 29 日同理；"工作日"仅指周一至周五（不含中国法定节假日与调休，待确认）。</td></tr>
+      <tr><td>K8</td><td>稍后提醒</td><td>"稍后 N 分钟"生成一条派生的单次提醒，原提醒序列与下次触发时间不受影响；同一 occurrence 连续稍后超过 5 次时，按钮置灰，只允许"我已知晓"（待确认）。</td></tr>
+      <tr><td>K9</td><td>单实例</td><td>应用只允许一个实例运行；二次启动时唤起已存在实例的主窗口并退出新进程。退出应用时需二次确认。</td></tr>
+      <tr><td>K10</td><td>数据本地</td><td>所有数据存本机 SQLite，不联网、不上传、无遥测；卸载时由用户选择是否保留数据目录。</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>6. 业务流程图</h2>
+  <p>提醒从创建到确认的主链路如下，步骤与状态严格对应第 9 节状态迁移表。</p>
+  <table>
+    <thead><tr><th style="width:8%">步骤</th><th style="width:24%">动作</th><th style="width:30%">系统处理</th><th>状态变化</th></tr></thead>
+    <tbody>
+      <tr><td>S1</td><td>用户在「提醒」页创建/编辑提醒</td><td>校验标题、日期、时间、重复规则；计算下次触发时间</td><td>— → 待触发</td></tr>
+      <tr><td>S2</td><td>保存后主窗口可关闭</td><td>调度器把下次触发时间放入内存最小堆，同时落库；托盘常驻</td><td>待触发（持久化）</td></tr>
+      <tr><td>S3</td><td>到达触发时间</td><td>生成 occurrence 并写 fired_at；创建右下角置顶弹窗；开始循环播放提示音</td><td>待触发 → 触发中</td></tr>
+      <tr><td>S4</td><td>用户点击「我已知晓」或关闭</td><td>停止提示音、销毁弹窗、写入确认时间；刷新统计与下次触发</td><td>触发中 → 已确认</td></tr>
+      <tr><td>S5</td><td>按重复规则推进</td><td>一次性提醒归档；重复提醒计算下一次触发并回到 S2</td><td>已确认 → 已完成 / 待触发</td></tr>
+      <tr><td>S6</td><td>用户点击「稍后 5 分钟」</td><td>当前 occurrence 标记已稍后；派生新的一次性提醒</td><td>触发中 → 已稍后（新待触发）</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>7. 交互流程图</h2>
+  <table>
+    <thead><tr><th style="width:18%">来源</th><th style="width:20%">操作</th><th style="width:22%">目标</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>系统托盘</td><td>双击图标</td><td>P01 主窗口 / 专注</td><td>窗口隐藏时显示并置前，已显示时隐藏到托盘</td></tr>
+      <tr><td>系统托盘</td><td>右键 → 新建提醒</td><td>P04 新建提醒</td><td>直接打开抽屉，不要求先进入列表页</td></tr>
+      <tr><td>P03 提醒列表</td><td>点击「新建提醒」</td><td>P04 新建提醒</td><td>抽屉覆盖在列表之上，取消返回列表</td></tr>
+      <tr><td>P03 提醒列表</td><td>点击行内编辑</td><td>P04 编辑提醒</td><td>表单回填，标题区文案为「编辑提醒」，底部按钮为「保存修改」</td></tr>
+      <tr><td>P04 新建提醒</td><td>保存成功</td><td>P03 提醒列表</td><td>抽屉关闭，返回列表并高亮新条目 2 秒</td></tr>
+      <tr><td>P01 / P02 计时页</td><td>阶段结束</td><td>P05 强提醒弹窗</td><td>弹窗独立于主窗口，主窗口可同时显示休息态</td></tr>
+      <tr><td>P05 强提醒弹窗</td><td>我已知晓</td><td>弹窗关闭</td><td>若队列非空则继续显示下一条；主窗口数据同步刷新</td></tr>
+      <tr><td>任意页面</td><td>关闭窗口（×）</td><td>系统托盘</td><td>按设置执行"最小化到托盘/退出/询问"，默认最小化</td></tr>
+      <tr><td>P06 托盘菜单</td><td>设置</td><td>P08 设置</td><td>显示主窗口并切到设置页</td></tr>
+      <tr><td>P07 统计</td><td>切换范围</td><td>P07 统计</td><td>柱状图、环形图、KPI 联动刷新，不跳页</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>8. 详细方案</h2>
+  <table>
+    <colgroup><col style="width:12%"><col style="width:12%"><col style="width:24%"><col style="width:52%"></colgroup>
+    <thead><tr><th>一级模块</th><th>二级功能</th><th>原型</th><th>描述</th></tr></thead>
+    <tbody>
+      <tr data-preview="p01">
+        <td rowspan="2">主窗口与番茄计时</td>
+        <td>专注计时</td>
+        <td><div class="prototype-frame" data-pw="1120" data-ph="720"><iframe class="prototype-iframe" src="../原型/番茄时钟-prototype.html#p01" title="专注计时"></iframe></div><p style="margin:7px 0 0;font-size:11px;color:#7a8b84;line-height:1.5">P01 · 专注计时（运行中）</p></td>
+        <td>
+          <p>1. <strong>【页面元素】</strong>自绘标题栏（品牌、免打扰状态、最小化/最大化/关闭）；左侧导航（专注/提醒/统计/设置）；模式分段控件（专注/短休/长休）；圆环进度 + 剩余时间 mm:ss + 阶段文案；当前任务输入（可空）；重置 / 暂停（继续）/ 跳过；右侧「今日专注」卡（完成数 / 目标、8 格进度点、专注时长、连续天数）；「接下来」提醒卡（今日待触发 3 条）；底部托盘提示条。</p>
+          <p>2. <strong>【交互说明】</strong>① 点击「暂停」→ 计时冻结，圆环停止推进，按钮变为「继续」，阶段文案变为「已暂停 · 剩余」，图标切换为播放。② 点击「继续」→ 从剩余秒数继续。③ 点击「重置」→ 当前阶段回到设定时长并停在未开始态；若已计时超过 1 分钟，弹二次确认「重置将丢弃本轮进度，确定？」。④ 点击「跳过」→ 结束当前阶段进入下一阶段，本轮不计入番茄数，列表标记为「已跳过」。⑤ 切换模式 → 只切换阶段与时长，不自动开始；正在计时时切换弹确认「当前计时将放弃，确定切换？」。⑥ 点击关闭 → 窗口隐藏到托盘，首次弹气泡「番茄时钟已最小化到系统托盘，计时将继续」。⑦ 点击任务名 → 就地编辑，失焦保存，用于统计时区分任务。</p>
+          <p>3. <strong>【功能逻辑】</strong>① 倒计时按「结束时间戳 − 当前时间」计算，不依赖累加，避免长时间运行漂移；暂停时保存剩余秒数并取消结束时间戳。② 完成 1 个专注 → 番茄数 +1 并写入 <code>pomodoro_sessions</code>；每完成 N 个（默认 4）进入长休 15 分钟。③ 阶段结束触发强提醒弹窗（P05），确认后按「自动开始下一阶段」开关决定是否自动开始。④ 今日目标默认 8，可改（1–24），达成时主界面出现一次性轻提示，不打断计时。⑤ 专注中托盘提示与菜单标题实时显示剩余时间。</p>
+          <p>4. <strong>【边界说明】</strong>① 休眠/锁屏期间按真实时间推进，唤醒后若已超时，只弹一次「本阶段已结束」，不补弹历史阶段。② 修改系统时间或时区导致跳变超过 60 秒时，以单调时钟校正基准重算，不出现负数计时。③ 关闭「自动开始下一阶段」后，阶段结束停在待开始态，需手动开始。④ 同一时刻只允许一个阶段在计时。</p>
+          <p>5. <strong>【数据字典】</strong>专注时长：整数分钟，1–120，默认 25；短休：1–60，默认 5；长休：1–120，默认 15；长休间隔：整数 2–8，默认 4；今日目标：整数 1–24，默认 8；任务名：字符串 ≤50 字，可空，默认「未命名任务」。</p>
+          <p>6. <strong>【文案规范】</strong>按钮：暂停 / 继续 / 重置 / 跳过；阶段文案：专注中 · 剩余 / 已暂停 · 剩余 / 待开始；降低打扰提示：关闭窗口不会退出程序，番茄钟会继续在系统托盘运行。</p>
+          <p>7. <strong>【验收预期】</strong>给定专注 25 分钟并开始，点击暂停后剩余时间不再变化；点击继续后从暂停秒数继续；关闭窗口后托盘图标存在且双击可恢复，剩余时间与关闭前连续。</p>
+        </td>
+      </tr>
+      <tr data-preview="p02">
+        <td>休息阶段</td>
+        <td><div class="prototype-frame" data-pw="1120" data-ph="720"><iframe class="prototype-iframe" src="../原型/番茄时钟-prototype.html#p02" title="休息阶段"></iframe></div><p style="margin:7px 0 0;font-size:11px;color:#7a8b84;line-height:1.5">P02 · 休息阶段（短休）</p></td>
+        <td>
+          <p>1. <strong>【页面元素】</strong>分段控件选中「短休」；绿色主题圆环与剩余时间；休息建议（只读或可编辑）；「结束休息」主按钮；「阶段流转」卡（下一阶段、第 N 个番茄后的长休、自动开始开关）；今日专注卡。</p>
+          <p>2. <strong>【交互说明】</strong>① 点击「结束休息」→ 立即进入下一个专注阶段（按自动开关决定是否开始）。② 点击「跳过」→ 结束休息，不计入番茄，直接进入专注。③ 拖动窗口或最小化不影响计时。</p>
+          <p>3. <strong>【功能逻辑】</strong>① 休息时长与番茄数均不参与完成率计算。② 休息阶段使用强调色对应的浅色主题（默认薄荷绿 #12A07C），仅本阶段生效。③ 休息结束的提示音默认比专注结束更轻（音量 ×0.6），可在设置中关闭。</p>
+          <p>4. <strong>【边界说明】</strong>① 连续跳过休息 3 次时提示「建议保留休息时间，避免连续久坐」（建议，待确认）。② 未开启「自动开始下一阶段」时，休息结束停留在待开始态，不自动进入专注。</p>
+          <p>5. <strong>【数据字典】</strong>阶段类型：focus / short_break / long_break（枚举）；计划时长：整数分钟；实际时长：秒。</p>
+          <p>6. <strong>【验收预期】</strong>给定完成 4 个番茄，第 4 个结束后自动进入长休 15 分钟；点击「结束休息」后进入专注且番茄数不变。</p>
+        </td>
+      </tr>
+      <tr data-preview="p03">
+        <td rowspan="2">提醒任务</td>
+        <td>提醒列表</td>
+        <td><div class="prototype-frame" data-pw="1120" data-ph="720"><iframe class="prototype-iframe" src="../原型/番茄时钟-prototype.html#p03" title="提醒列表"></iframe></div><p style="margin:7px 0 0;font-size:11px;color:#7a8b84;line-height:1.5">P03 · 提醒列表</p></td>
+        <td>
+          <p>1. <strong>【页面元素】</strong>页头（共 X 条 · Y 条启用中）+ 主按钮「新建提醒」；筛选分段（全部 / 今天 / 启用中 / 已完成）；搜索框；列表 6 列（时间与日期、提醒内容与备注摘要、重复规则标签、下次触发、启用开关、编辑 / 删除）；状态标签（即将触发 / 已确认 / 已暂停 / 不重复）；停用行整体降透明度。</p>
+          <p>2. <strong>【交互说明】</strong>① 点击「新建提醒」→ 打开 P04 抽屉。② 切换开关 → 立即启用/停用；停用后「下次触发」显示「已暂停」；重新启用时若原时间已过，按规则顺延到下一个有效时间。③ 点击编辑 → 抽屉回填并定位光标到标题。④ 点击删除 → 二次确认「删除后不可恢复，历史提醒记录将保留」，确认后移除。⑤ 点击行空白 → 展开只读详情（备注、提示音、创建时间、已触发次数）。⑥ 搜索输入 300ms 防抖，匹配标题与备注。</p>
+          <p>3. <strong>【功能逻辑】</strong>① 排序：启用中按下次触发升序 → 已暂停 → 已完成（按最后触发时间倒序）。② 「今天」筛选 = 本地自然日内还有待触发或今日已触发过的提醒。③ 统计口径与列表实时联动，删除/停用立即反映在页头计数。</p>
+          <p>4. <strong>【边界说明】</strong>① 空态：无任何提醒时展示插画位 + 「还没有提醒」+ 新建入口。② 超过 50 条启用列表启用虚拟滚动，保持 60fps 滚动。③ 同一标题允许重复创建（不做唯一约束）。④ 正在触发中的提醒不可删除，先关闭弹窗。</p>
+          <p>5. <strong>【数据字典】</strong>见第 11 节 <code>reminders</code>、<code>reminder_occurrences</code>。</p>
+          <p>6. <strong>【文案规范】</strong>空态标题「还没有提醒」；空态说明「创建一个提醒，到点会在屏幕右下角弹窗提醒，需手动关闭」；删除确认「删除后不可恢复，历史提醒记录将保留。确定删除？」。</p>
+          <p>7. <strong>【验收预期】</strong>停用一条每天提醒后，开关变灰、下次触发显示「已暂停」，托盘与弹窗均不再触发；重新启用后下次触发为下一个未来时间点。</p>
+        </td>
+      </tr>
+      <tr data-preview="p04">
+        <td>新建 / 编辑提醒</td>
+        <td><div class="prototype-frame" data-pw="1120" data-ph="720"><iframe class="prototype-iframe" src="../原型/番茄时钟-prototype.html#p04" title="新建提醒"></iframe></div><p style="margin:7px 0 0;font-size:11px;color:#7a8b84;line-height:1.5">P04 · 新建提醒（抽屉）</p></td>
+        <td>
+          <p>1. <strong>【页面元素】</strong>右侧抽屉（宽 468，遮罩压暗列表）：提醒标题（必填，带 50 字计数）+ 说明；日期、时间并排；重复频率 6 个 chip（不重复 / 每天 / 工作日 / 每周 / 每月 / 自定义间隔）+ 频率说明；频率参数区（每周→星期多选；每月→1–31 日；自定义间隔→每 N 分钟/小时/天 + 结束条件 + 生效区间说明）；提前提醒下拉；提示音下拉（含试听）；备注 textarea（≤200 字）；底部「取消」「保存提醒」。</p>
+          <p>2. <strong>【交互说明】</strong>① 选择不同频率 chip → 参数区即时切换，说明文案同步变化，已填参数保留。② 点击提示音试听 → 播放一遍当前音效，图标变为播放中。③ 点击保存 → 逐项校验：标题非空、日期时间合法且结果为未来时间、间隔值在范围内；失败时字段下方红字提示并聚焦首个错误字段。④ 保存成功 → 抽屉关闭，回到列表顶部并高亮新条目 2 秒，底部 toast「提醒已保存，下次触发：今天 17:30」。⑤ 点击遮罩或 Esc → 等同取消，若有未保存修改则确认「放弃未保存的修改？」。⑥ 编辑态标题为「编辑提醒」，按钮为「保存修改」，删除入口收在右上角更多菜单。</p>
+          <p>3. <strong>【功能逻辑】</strong>① 下次触发时间由「日期 + 时间 + 重复规则 + 当前时间」计算，若已过期按规则顺延（K7）。② 一次性提醒时间已过 → 保存时提示「该时间已过去，请选择未来的时间」并阻止保存。③ 提前提醒（0 / 5 / 10 / 60 / 1440 分钟）会额外生成一条前置 occurrence，正文前缀「即将开始」；正式时刻仍会提醒，两者独立记录、分别计入完成率。④ 修改重复规则只重算下次触发，不改写历史 occurrence。⑤ 自定义间隔的「结束条件」支持：永不 / 截止日期 / 触发 N 次后停止（N 为 1–999）。</p>
+          <p>4. <strong>【边界说明】</strong>① 间隔提醒跨天（如 22:00 起每 2 小时）顺延到次日有效区间，不生成 00:30 这类落在免打扰内的触发。② 每月 31 日、2 月 29 日按 K7 取当月最后一天。③ 间隔最小 1 分钟、最大 7 天（10080 分钟），超出提示范围错误。④ 时区/夏令时不存在于中国时区，跨时区处理见 K1 待确认项。⑤ 提示音文件被外部删除 → 保存时回退默认音效并提示「自定义音频已失效，已改用清脆铃声」。</p>
+          <p>5. <strong>【数据字典】</strong>标题：字符串 1–50，必填，不去重；备注：字符串 0–200，可选；日期：本地日期，必填；时间：HH:mm 24 小时制，必填；repeat_type：枚举 none / daily / weekday / weekly / monthly / interval；repeat_config：JSON（weekly→[1,3,5]；monthly→[15]；interval→{value:2,unit:hour}）；end_type：never / until_date / after_count；end_value：日期或次数；lead_minutes：0/5/10/60/1440；sound_id：内置 5 音效之一或 <code>custom:&lt;hash&gt;</code>；enabled：布尔，默认 true。</p>
+          <p>6. <strong>【文案规范】</strong>校验：请填写提醒标题 / 请选择未来的日期与时间 / 重复间隔需在 1 分钟至 7 天之间；成功：提醒已保存，下次触发：{相对日期} {HH:mm}；过期：该时间已过去，请选择未来的时间。</p>
+          <p>7. <strong>【验收预期】</strong>给定当前 12-10 15:00，创建「每 2 小时、触发 8 次后停止」的提醒并保存，列表下次触发显示 17:00；改间隔为 30 分钟并保存后，下次触发变为 15:30，历史记录不变。</p>
+        </td>
+      </tr>
+      <tr data-preview="p05">
+        <td>强提醒弹窗</td>
+        <td>桌面右下角弹窗</td>
+        <td><div class="prototype-frame" data-pw="1120" data-ph="720"><iframe class="prototype-iframe" src="../原型/番茄时钟-prototype.html#p05" title="强提醒弹窗"></iframe></div><p style="margin:7px 0 0;font-size:11px;color:#7a8b84;line-height:1.5">P05 · 桌面强提醒弹窗</p></td>
+        <td>
+          <p>1. <strong>【页面元素】</strong>屏幕右下角浮层卡片（宽 400，高 160–260 自适应）：铃铛图标、标题、触发时间与重复说明、正文（含备注与「即将开始」前缀）、次按钮「稍后提醒 5 分钟」、主按钮「我已知晓」、右上角关闭 ×、底部提示条（提示音播放中 · 第 N 遍 / 共 3 遍 · 此弹窗不会自动关闭）；卡片上方队列气泡「还有 N 条提醒等待显示」；任务栏托盘图标带红点角标。</p>
+          <p>2. <strong>【交互说明】</strong>① 到点 → 卡片从右侧滑入（180ms，缓动位移 12px），不抢键盘焦点，鼠标所在应用仍可继续输入。② 点击「我已知晓」→ 停止提示音、卡片滑出销毁、记录确认时间；若有队列，400ms 后显示下一条。③ 点击「稍后提醒 5 分钟」（时长可在设置改为 10/15 分钟）→ 当前卡片关闭并生成 5 分钟后的派生提醒，原序列不变。④ 点击 × → 与「我已知晓」等效（都算已确认，防止遗漏）。⑤ 鼠标悬停不淡出、不改变层级；无任何倒计时或自动关闭逻辑。⑥ 点击卡片正文 → 打开主窗口并定位到该提醒（可选，建议）。</p>
+          <p>3. <strong>【功能逻辑】</strong>① 弹窗是独立置顶窗口（always-on-top、无边框、不显示在任务栏），不依赖系统通知，因为 Windows 通知会自动消失，无法满足 K2。② 位置 = 主显示器工作区右下角，右边距 24px、下边距 = 任务栏高度 + 16px；多显示器时默认主屏（可选跟随鼠标屏，见 C-04）。③ 同屏只允许一个弹窗，按到期时间排队（K3）。④ 提示音循环播放至多 3 遍（可在设置改为 1 遍 / 持续到确认）；播放中弹窗底部显示进度文案。⑤ 弹窗内容优先级：标题 > 触发时间与重复 > 备注 > 队列提示。</p>
+          <p>4. <strong>【边界说明】</strong>① 全屏应用/共享屏幕：默认仍置顶（防遗漏优先），设置项「全屏时静默并顺延」可改为不打扰。② 免打扰时段内不弹窗不出声，时段结束后补弹并显示「已延迟 1 小时 12 分」（K4）。③ 休眠唤醒后补弹，显示延迟时长（K5）。④ 提示音播放 3 遍后停止但弹窗保留，用户回来仍能看到。⑤ 无音频设备/设备被占用 → 静默，弹窗底部提示「未检测到音频设备，仅显示弹窗」。⑥ 连续稍后超过 5 次 → 只保留「我已知晓」（待确认）。⑦ 弹窗尺寸超过工作区高度（极小屏）时按工作区高度收缩并允许内部滚动。</p>
+          <p>5. <strong>【数据字典】</strong>occurrence：id、reminder_id、due_at、kind（normal / lead / snooze / phase）、fired_at、state、snooze_count、acknowledged_at、delay_seconds。</p>
+          <p>6. <strong>【文案规范】</strong>主按钮固定「我已知晓」；次按钮「稍后提醒 5 分钟」；底部「此弹窗不会自动关闭，请手动确认」；队列「还有 1 条提醒等待显示」；延迟「已延迟 1 小时 12 分」。</p>
+          <p>7. <strong>【验收预期】</strong>给定 15:30 的提醒，15:30:00 后 1 秒内出现弹窗并响铃；放置 30 分钟不做任何操作，弹窗仍在且未被系统关闭；点击「我已知晓」后弹窗消失，列表该条状态变为「已确认」。</p>
+        </td>
+      </tr>
+      <tr data-preview="p06">
+        <td>系统托盘</td>
+        <td>常驻与右键菜单</td>
+        <td><div class="prototype-frame" data-pw="1120" data-ph="720"><iframe class="prototype-iframe" src="../原型/番茄时钟-prototype.html#p06" title="托盘菜单"></iframe></div><p style="margin:7px 0 0;font-size:11px;color:#7a8b84;line-height:1.5">P06 · 托盘右键菜单</p></td>
+        <td>
+          <p>1. <strong>【页面元素】</strong>托盘图标（5 种状态：正常 / 专注中 / 已暂停 / 免打扰 / 有未确认提醒，带红点）；悬浮提示「番茄时钟 — 专注剩余 18:42」或「下次提醒 16:00 项目站会」；右键菜单：标题区（应用名 + 状态行）、显示主窗口（双击图标）、暂停专注 / 继续、切换到短休、新建提醒、分隔线、免打扰（勾选态）、设置、分隔线、退出番茄时钟。</p>
+          <p>2. <strong>【交互说明】</strong>① 双击图标 → 显示/隐藏主窗口；单击 → 显示主窗口（建议，待确认）。② 右键 → 弹出原生风格菜单，状态与主窗口同步；点击项即时生效并关闭菜单。③ 点击「退出番茄时钟」→ 二次确认「退出后所有提醒将停止，确定退出？」；确认后释放托盘、停止调度器并退出进程。④ 关闭主窗口 = 隐藏，不退出进程（K9）；仅托盘菜单退出或设置中选择"退出程序"才真正退出。</p>
+          <p>3. <strong>【功能逻辑】</strong>① 托盘图标与菜单状态由同一份运行时状态驱动（阶段、剩余时间、免打扰、未确认数），每 1 秒刷新 tooltip。② Windows 托盘不支持在图标上绘制数字/文本，剩余时间只通过 tooltip 与菜单标题呈现。③ 免打扰开启后图标切为静音态，菜单项显示勾选。④ 资源管理器重启（explorer.exe 崩溃）后自动重建图标。</p>
+          <p>4. <strong>【边界说明】</strong>① 图标被折叠进溢出区时，首次启动提示「可在任务栏设置中固定番茄时钟图标」。② 系统无托盘（极简 shell）时降级为仅主窗口模式并在启动时提示。③ 多用户快速切换时不重复创建第二个托盘图标。</p>
+          <p>5. <strong>【数据字典】</strong>托盘状态：normal / focusing / paused / dnd / unread（派生状态，不落库）。</p>
+          <p>6. <strong>【文案规范】</strong>菜单：显示主窗口 / 暂停专注 / 继续专注 / 切换到短休 / 新建提醒 / 免打扰 / 设置 / 退出番茄时钟；tooltip：番茄时钟 — 专注剩余 18:42。</p>
+          <p>7. <strong>【验收预期】</strong>关闭主窗口后进程仍在运行，托盘 tooltip 每秒更新；从托盘「暂停专注」后主窗口按钮同步变为「继续」。</p>
+        </td>
+      </tr>
+      <tr data-preview="p07">
+        <td>统计</td>
+        <td>专注与提醒数据</td>
+        <td><div class="prototype-frame" data-pw="1120" data-ph="720"><iframe class="prototype-iframe" src="../原型/番茄时钟-prototype.html#p07" title="统计"></iframe></div><p style="margin:7px 0 0;font-size:11px;color:#7a8b84;line-height:1.5">P07 · 统计</p></td>
+        <td>
+          <p>1. <strong>【页面元素】</strong>范围分段（本周 / 本月 / 全部）；4 个 KPI（今日番茄 x / 目标、本周番茄数、专注总时长、提醒完成率）；每日番茄柱状图（今天用强调色高亮，其余浅色，底部三项汇总）；时间分布环形图（专注 / 短休 / 长休占比 + 图例）；最近提醒记录（3 条，含状态「已确认 / 已稍后」）。</p>
+          <p>2. <strong>【交互说明】</strong>① 切换范围 → 全部图表与 KPI 联动刷新，保留当前滚动位置。② 悬停柱子 → 浮层显示该日番茄数与专注时长。③ 点击最近记录项 → 跳转提醒列表并定位该条。</p>
+          <p>3. <strong>【功能逻辑】</strong>① 完成率 = 已确认 occurrence / 应触发 occurrence（含提前提醒，不含免打扰中尚未到期与已删除记录）。② 数据按本地自然日聚合；跨零点结束的专注按结束时间归属。③ 柱状图最多显示 14 天，「全部」时按周聚合。④ 统计只读，不提供手工补录。</p>
+          <p>4. <strong>【边界说明】</strong>① 无数据时 KPI 显示 0 并展示「开始第一个番茄」引导，柱状图不绘制空柱。② 数据量大于 365 天后按保留策略清理（默认保留 365 天，可改）。③ 图表仅本机渲染，无外部图表服务依赖。</p>
+          <p>5. <strong>【数据字典】</strong>聚合字段：番茄数、专注分钟、短休分钟、长休分钟、应触发数、已确认数、已稍后数。</p>
+          <p>6. <strong>【验收预期】</strong>完成 1 个 25 分钟番茄后，今日番茄 +1、专注总时长 +25 分、环形图专注占比同步变化；确认 1 条提醒后完成率按分母同步调整。</p>
+        </td>
+      </tr>
+      <tr data-preview="p08">
+        <td>设置</td>
+        <td>常规 / 计时 / 提醒 / 声音 / 免打扰 / 外观</td>
+        <td><div class="prototype-frame" data-pw="1120" data-ph="720"><iframe class="prototype-iframe" src="../原型/番茄时钟-prototype.html#p08" title="设置"></iframe></div><p style="margin:7px 0 0;font-size:11px;color:#7a8b84;line-height:1.5">P08 · 设置</p></td>
+        <td>
+          <p>1. <strong>【页面元素】</strong>六组设置卡：① 常规：开机自启、关闭窗口时、启动时显示主窗口；② 计时：专注时长、短休/长休、长休间隔+自动开始；③ 提醒弹窗：位置、置顶、自动关闭（默认关）、稍后默认时长；④ 声音：提示音、音量滑杆、循环播放；⑤ 免打扰：开关、时段、时段内行为；⑥ 外观与数据：主题、强调色、本地数据（保留天数 + 导出 CSV）。</p>
+          <p>2. <strong>【交互说明】</strong>① 所有修改即时生效并落库，无「保存」按钮；② 滑杆拖动实时预览音量（松手落库）；③ 选择「开机自启」→ 写入系统启动项，失败时回滚开关并提示；④ 点击「导出 CSV」→ 系统保存对话框，默认文件名 <code>番茄时钟统计-2026-12-10.csv</code>。</p>
+          <p>3. <strong>【功能逻辑】</strong>① 关闭窗口时：最小化到托盘（默认）/ 退出程序 / 每次询问；② 自动关闭弹窗默认关闭，开启后需设置 5–60 秒，且弹窗底部显示倒计时——该选项与"防遗漏"目标冲突，界面标注「不推荐」；③ 免打扰默认 22:00–08:00、默认关闭；时段内行为：静默并补弹（默认）/ 仅托盘角标；④ 修改计时时长不改变进行中的计时，下次阶段生效；⑤ 主题切换即时生效，深色需覆盖全部页面与弹窗。</p>
+          <p>4. <strong>【边界说明】</strong>① 免打扰时段起止相同 → 提示「起止时间不能相同」并拒绝保存；② 自启项被安全软件拦截 → 提示「开机自启设置失败，请检查系统启动项权限」；③ 数据目录不可写（权限/磁盘满）→ 提示并保留只读模式，不丢已有数据；④ 导出的 CSV 字段固定，不受界面筛选影响。</p>
+          <p>5. <strong>【数据字典】</strong>见第 11 节 <code>settings</code> 键值定义：<code>general.autostart</code>、<code>general.close_behavior</code>、<code>timer.focus_min</code>、<code>timer.break_short_min</code>、<code>timer.break_long_min</code>、<code>timer.long_break_every</code>、<code>timer.auto_next</code>、<code>notify.position</code>、<code>notify.always_on_top</code>、<code>notify.auto_close</code>、<code>notify.auto_close_sec</code>、<code>notify.snooze_min</code>、<code>sound.id</code>、<code>sound.volume</code>、<code>sound.loop</code>、<code>dnd.enabled</code>、<code>dnd.start</code>、<code>dnd.end</code>、<code>dnd.behavior</code>、<code>ui.theme</code>、<code>ui.accent</code>、<code>data.retention_days</code>。</p>
+          <p>6. <strong>【文案规范】</strong>自动关闭项描述「关闭后需手动确认，防止遗漏」；免打扰说明「时段内不弹窗不出声，时段结束后补弹一次」。</p>
+          <p>7. <strong>【验收预期】</strong>将免打扰设为 22:00–08:00 并开启，22:30 到期的提醒不弹窗不出声，次日 08:00 补弹一次并显示延迟时长；关闭免打扰后同样提醒正常弹窗。</p>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>9. 状态迁移</h2>
+  <h3>9.1 提醒 occurrence</h3>
+  <table>
+    <thead><tr><th style="width:14%">原状态</th><th style="width:20%">触发事件</th><th style="width:20%">条件 / 角色</th><th style="width:18%">新状态</th><th>可观察结果与副作用</th></tr></thead>
+    <tbody>
+      <tr><td>—</td><td>创建提醒</td><td>校验通过</td><td>待触发</td><td>列表新增一条，下次触发时间展示</td></tr>
+      <tr><td>待触发</td><td>到达触发时间</td><td>非免打扰时段</td><td>触发中</td><td>弹窗出现 + 提示音播放，写入 fired_at</td></tr>
+      <tr><td>待触发</td><td>到达触发时间</td><td>免打扰时段内</td><td>静默</td><td>不弹窗不出声，托盘角标 +1</td></tr>
+      <tr><td>静默</td><td>免打扰结束</td><td>距到期 ≤ 12 小时</td><td>触发中</td><td>补弹一次，显示「已延迟 X」</td></tr>
+      <tr><td>静默</td><td>免打扰结束</td><td>距到期 &gt; 12 小时</td><td>已过期</td><td>只记录，不补弹（待确认）</td></tr>
+      <tr><td>触发中</td><td>点击我已知晓 / ×</td><td>—</td><td>已确认</td><td>弹窗销毁、提示音停止、统计完成率更新</td></tr>
+      <tr><td>触发中</td><td>点击稍后 N 分钟</td><td>snooze_count &lt; 5</td><td>已稍后</td><td>关闭弹窗，派生 1 条新待触发；原序列不变</td></tr>
+      <tr><td>触发中</td><td>点击稍后</td><td>snooze_count ≥ 5</td><td>触发中</td><td>按钮置灰，仅可确认（待确认）</td></tr>
+      <tr><td>已确认</td><td>重复规则结算</td><td>仍有后续</td><td>待触发（新 occurrence）</td><td>计算下次触发并回到队列</td></tr>
+      <tr><td>已确认</td><td>重复规则结算</td><td>一次性 / 已达结束条件</td><td>已完成</td><td>移出待触发队列，保留历史</td></tr>
+      <tr><td>待触发</td><td>用户停用 / 删除</td><td>非触发中</td><td>已暂停 / 已删除</td><td>从队列移除；删除为软删除，历史保留</td></tr>
+      <tr><td>待触发</td><td>休眠唤醒补偿</td><td>已过期且未触发</td><td>触发中</td><td>立即弹窗并标注延迟</td></tr>
+    </tbody>
+  </table>
+  <h3>9.2 番茄阶段</h3>
+  <table>
+    <thead><tr><th style="width:16%">原状态</th><th style="width:22%">触发事件</th><th style="width:22%">条件</th><th style="width:16%">新状态</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>待开始（专注）</td><td>点击开始</td><td>—</td><td>专注中</td><td>托盘 tooltip 开始每秒更新</td></tr>
+      <tr><td>专注中</td><td>点击暂停</td><td>—</td><td>已暂停</td><td>保存剩余秒数，按钮变「继续」</td></tr>
+      <tr><td>已暂停</td><td>点击继续</td><td>—</td><td>专注中</td><td>从剩余秒数继续</td></tr>
+      <tr><td>专注中</td><td>倒计时结束</td><td>自动开始开启</td><td>短休中</td><td>弹窗确认后自动进入休息；番茄 +1</td></tr>
+      <tr><td>专注中</td><td>倒计时结束</td><td>第 N 个番茄</td><td>长休中</td><td>长休时长生效</td></tr>
+      <tr><td>短休中 / 长休中</td><td>休息结束 / 结束休息</td><td>—</td><td>待开始（专注）</td><td>按自动开关决定是否立即开始</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>10. 异常与边界</h2>
+  <table>
+    <thead><tr><th style="width:20%">场景</th><th style="width:26%">触发条件</th><th style="width:28%">系统处理</th><th>用户可见结果</th></tr></thead>
+    <tbody>
+      <tr><td>休眠/锁屏跨过提醒</td><td>睡眠期间到期</td><td>唤醒后 2 秒内补弹，只补一次（K5/K6）</td><td>弹窗标注「已延迟 X 分钟」</td></tr>
+      <tr><td>系统时间被修改</td><td>手动改时间或时区</td><td>重建调度堆，重算下一次触发；不补弹历史</td><td>列表下次触发时间刷新，无重复弹窗</td></tr>
+      <tr><td>提示音设备缺失</td><td>无音频输出/被独占</td><td>静默降级，不阻塞弹窗</td><td>弹窗底部提示「未检测到音频设备」</td></tr>
+      <tr><td>数据目录不可写</td><td>权限不足 / 磁盘满</td><td>只读模式，应用仍可计时但不可保存</td><td>顶部提示条「数据无法保存，请检查磁盘空间」</td></tr>
+      <tr><td>托盘图标丢失</td><td>explorer 重启</td><td>自动重建图标与菜单</td><td>图标恢复，状态连续</td></tr>
+      <tr><td>多显示器拔插</td><td>触发时目标屏不存在</td><td>回落到主屏工作区右下角</td><td>弹窗不落在屏幕外</td></tr>
+      <tr><td>同秒多条到期</td><td>多个提醒同一分钟</td><td>按到期时间与创建顺序排队（K3）</td><td>一条一条显示，显示剩余队列数</td></tr>
+      <tr><td>应用被强制结束</td><td>任务管理器结束进程</td><td>重启后按 fired 记录判断，不重复弹</td><td>错过的提醒按补弹规则处理</td></tr>
+      <tr><td>自定义音频被删除</td><td>外部删除音频文件</td><td>回退默认音效</td><td>提示「自定义音频已失效」</td></tr>
+      <tr><td>重复提醒时间已全部过去</td><td>如截止日期早于今天</td><td>自动归档为已完成</td><td>列表标记「已结束」</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>11. 数据模型与本地存储</h2>
+  <p>SQLite 单文件数据库，路径 <code>%APPDATA%\TomatoClock\tomato.db</code>（macOS 为 <code>~/Library/Application Support/TomatoClock</code>）；自定义音频与导出文件位于同目录 <code>assets/</code>。所有写操作使用事务，迁移脚本带版本号并支持回滚。</p>
+  <table>
+    <thead><tr><th style="width:20%">表</th><th style="width:22%">字段</th><th style="width:20%">类型</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td rowspan="9"><code>reminders</code><br>提醒定义</td><td>id</td><td>TEXT (UUID)</td><td>主键</td></tr>
+      <tr><td>title</td><td>TEXT(50)</td><td>必填，不去重</td></tr>
+      <tr><td>note</td><td>TEXT(200)</td><td>可空，显示在弹窗正文</td></tr>
+      <tr><td>first_date</td><td>DATE</td><td>首次日期（本地日期）</td></tr>
+      <tr><td>time_of_day</td><td>TEXT(5)</td><td>HH:mm</td></tr>
+      <tr><td>repeat_type / repeat_config</td><td>TEXT / JSON</td><td>规则类型与参数（K7）</td></tr>
+      <tr><td>end_type / end_value</td><td>TEXT / TEXT</td><td>never / until_date / after_count</td></tr>
+      <tr><td>lead_minutes / sound_id / volume</td><td>INT / TEXT / INT</td><td>提前提醒、音效、单条音量覆盖</td></tr>
+      <tr><td>enabled / next_due_at / created_at / updated_at / deleted_at</td><td>INT(bool) / INT / INT / INT / INT</td><td>next_due_at 为 UTC 秒级时间戳，是调度唯一依据</td></tr>
+      <tr><td rowspan="6"><code>reminder_occurrences</code><br>触发实例</td><td>id</td><td>TEXT (UUID)</td><td>主键，幂等键（K6）</td></tr>
+      <tr><td>reminder_id / kind</td><td>TEXT / TEXT</td><td>normal / lead / snooze / phase</td></tr>
+      <tr><td>due_at / fired_at</td><td>INT / INT</td><td>计划与实际出发时间（UTC）</td></tr>
+      <tr><td>state</td><td>TEXT</td><td>pending / showing / acked / snoozed / muted / missed / expired</td></tr>
+      <tr><td>snooze_count / acknowledged_at / delay_seconds</td><td>INT / INT / INT</td><td>稍后次数、确认时间、延迟秒数</td></tr>
+      <tr><td>lead_of</td><td>TEXT</td><td>提前提醒指向的正式 occurrence</td></tr>
+      <tr><td rowspan="5"><code>pomodoro_sessions</code><br>番茄记录</td><td>id</td><td>TEXT (UUID)</td><td>主键</td></tr>
+      <tr><td>started_at / ended_at</td><td>INT / INT</td><td>UTC 秒级</td></tr>
+      <tr><td>phase</td><td>TEXT</td><td>focus / short_break / long_break</td></tr>
+      <tr><td>planned_min / actual_sec</td><td>INT / INT</td><td>计划与实际</td></tr>
+      <tr><td>task_name / completed</td><td>TEXT(50) / INT(bool)</td><td>完成标记，跳过与重置不计完成</td></tr>
+      <tr><td rowspan="3"><code>settings</code><br>键值配置</td><td>key</td><td>TEXT</td><td>主键，见 8.8 键名</td></tr>
+      <tr><td>value</td><td>TEXT / JSON</td><td>统一以 JSON 编码存储</td></tr>
+      <tr><td>updated_at</td><td>INT</td><td>用于多窗口同步</td></tr>
+      <tr><td rowspan="4"><code>app_events</code><br>本地事件</td><td>id</td><td>TEXT</td><td>主键</td></tr>
+      <tr><td>at</td><td>INT</td><td>时间戳</td></tr>
+      <tr><td>type</td><td>TEXT</td><td>见第 13 节事件表</td></tr>
+      <tr><td>payload</td><td>JSON</td><td>不含任何隐私内容（无标题原文，仅长度与类型）</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>12. 技术方案（Rust）</h2>
+  <p>本节为技术建议，最终实现以研发评审为准；产品行为不受实现方式影响。</p>
+  <h3>12.1 选型决策</h3>
+  <table>
+    <thead><tr><th style="width:16%">决策点</th><th style="width:24%">选择</th><th style="width:40%">理由</th><th>备选与否决原因</th></tr></thead>
+    <tbody>
+      <tr><td>GUI 框架</td><td>Tauri 2（Rust 核心 + 系统 WebView2 前端）</td><td>UI 用 HTML/CSS 实现扁平设计成本最低，可精细控制动画、深色主题与字体；Rust 侧负责调度、存储、托盘、音频；安装包约 6–10MB，空闲内存约 40–80MB</td><td>egui/iced：自绘 UI 做中文排版与细腻动效成本高；Electron：体积与内存偏高；Qt：许可证与体积不占优</td></tr>
+      <tr><td>前端</td><td>Vue 3 + TypeScript + Vite + Pinia</td><td>与团队既有技术栈一致；不引入重型 UI 库，使用自研扁平组件（按钮/开关/分段/抽屉/图表），保证视觉统一</td><td>Element Plus：默认视觉偏"管理后台"，覆盖成本高</td></tr>
+      <tr><td>提醒呈现</td><td>自建置顶无边框窗口</td><td>Windows 系统通知 5 秒后自动消失，无法满足"手动关闭"（K2）；自建窗口可控制位置、层级、尺寸与交互</td><td>系统通知：会消失；Toast 库：同上</td></tr>
+      <tr><td>存储</td><td>SQLite（rusqlite，bundled）</td><td>单文件、无需安装服务、支持事务与迁移；数据量与查询复杂度都在单机范围内</td><td>JSON 文件：并发与迁移弱；嵌入式 KV：查询统计不便</td></tr>
+      <tr><td>调度</td><td>tokio 单任务 1 秒 tick + 最小堆</td><td>提醒数量在百级，1 秒精度足够；单任务避免竞态；堆按 next_due_at 排序，tick 只弹出到期项</td><td>每提醒一个 timer：数量增长后资源占用不可控</td></tr>
+      <tr><td>音频</td><td>rodio（循环播放、可停止）</td><td>支持 mp3/wav/ogg 与音量控制；循环与打断语义清晰</td><td>系统提示音：不可循环、不可自定义</td></tr>
+      <tr><td>托盘与自启</td><td>tauri 内置 tray + tauri-plugin-autostart + tauri-plugin-single-instance</td><td>官方插件覆盖托盘菜单、开机自启、单实例唤起</td><td>第三方库：维护性差</td></tr>
+    </tbody>
+  </table>
+  <h3>12.2 模块划分</h3>
+  <table>
+    <thead><tr><th style="width:18%">层</th><th style="width:26%">模块</th><th>职责</th></tr></thead>
+    <tbody>
+      <tr><td>UI</td><td><code>src/</code>（Vue）</td><td>页面、组件、状态管理；仅通过 IPC 命令与事件与 Rust 交互；不直接访问数据库与文件</td></tr>
+      <tr><td>Command</td><td><code>commands/</code></td><td>Tauri IPC 入口：参数校验、DTO 转换、调用 service、返回结构化错误；不含业务规则</td></tr>
+      <tr><td>Service</td><td><code>reminder_service</code>、<code>timer_service</code>、<code>notify_service</code>、<code>stats_service</code></td><td>规则计算（下次触发、顺延、免打扰、补弹）、事务边界、事件广播</td></tr>
+      <tr><td>Scheduler</td><td><code>scheduler.rs</code></td><td>最小堆 + 1s tick；休眠补偿；时钟跳变检测；触发时先落库再发事件</td></tr>
+      <tr><td>Repo</td><td><code>repo/</code>（rusqlite）</td><td>SQL 与迁移；批量查询避免 N+1（列表一次 JOIN 取 next_due_at）</td></tr>
+      <tr><td>Platform</td><td><code>platform/</code></td><td>托盘、自启、显示器工作区、电源/会话事件、单实例</td></tr>
+    </tbody>
+  </table>
+  <h3>12.3 关键实现要点</h3>
+  <ul>
+    <li><strong>调度精度：</strong>tick 间隔 1 秒，允许误差 ≤ 1 秒；到期判断使用 <code>next_due_at &lt;= now</code>，同秒多条按 <code>(due_at, created_at)</code> 排序。</li>
+    <li><strong>幂等：</strong>触发流程为「事务内写入 occurrence(fired_at, state=showing) → 提交 → 创建弹窗 → 播放提示音」；任何一步失败回滚并降级为托盘角标，下次 tick 重试一次。</li>
+    <li><strong>休眠补偿：</strong>记录 <code>last_tick</code>；恢复时若 <code>now - last_tick &gt; 30s</code>，扫描所有 <code>next_due_at &lt; now</code> 的提醒，按到期时间升序补弹（每条只补一次）。</li>
+    <li><strong>时钟跳变：</strong>每 tick 校验 <code>now</code> 与单调时钟差值，偏差 &gt; 5 秒即重建堆并重算所有 <code>next_due_at</code>。</li>
+    <li><strong>弹窗窗口：</strong>独立 <code>WebviewWindow</code>，参数 <code>always_on_top=true</code>、<code>decorations=false</code>、<code>skip_taskbar=true</code>、<code>resizable=false</code>、<code>focused=false</code>；位置由 <code>monitor.work_area</code> 计算，避免压住任务栏。</li>
+    <li><strong>关闭语义：</strong>主窗口 <code>CloseRequested</code> 拦截为 <code>hide()</code>；退出仅由托盘菜单或设置触发，退出前注销托盘、停止调度器、flush 数据库。</li>
+    <li><strong>前端通信：</strong>Rust → 前端用事件通道（<code>reminder://fired</code>、<code>timer://tick</code>）；前端 → Rust 用命令；事件载荷带 <code>occurrence_id</code>，前端据此幂等渲染。</li>
+    <li><strong>单实例：</strong>第二次启动通过插件回调唤起原实例的 <code>show() + set_focus()</code>，随后退出新进程。</li>
+  </ul>
+  <h3>12.4 性能与体积预算</h3>
+  <table>
+    <thead><tr><th style="width:24%">指标</th><th style="width:20%">目标</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>安装包体积</td><td>≤ 12 MB</td><td>WebView2 由系统提供（Win10 1809+ 多已内置），未安装时由 bootstrapper 引导安装</td></tr>
+      <tr><td>空闲内存</td><td>≤ 80 MB</td><td>含 WebView2 进程；主窗口隐藏时释放前端定时器</td></tr>
+      <tr><td>空闲 CPU</td><td>≤ 0.3%</td><td>1s tick 为轻量比较，无轮询 IO</td></tr>
+      <tr><td>触发延迟</td><td>≤ 1 秒</td><td>从 due_at 到弹窗可见</td></tr>
+      <tr><td>冷启动</td><td>≤ 1.5 秒</td><td>含托盘图标与调度器初始化</td></tr>
+      <tr><td>数据库容量</td><td>≤ 20 MB / 年</td><td>365 天保留策略下</td></tr>
+    </tbody>
+  </table>
+  <h3>12.5 风险</h3>
+  <table>
+    <thead><tr><th style="width:24%">风险</th><th style="width:16%">影响</th><th>应对</th></tr></thead>
+    <tbody>
+      <tr><td>Win10 1803 以下缺少 WebView2</td><td>无法启动</td><td>安装包内置 WebView2 bootstrapper，启动时检测并引导安装；最低支持版本写入安装程序</td></tr>
+      <tr><td>置顶窗口被全屏独占应用覆盖</td><td>弹窗不可见</td><td>默认仍置顶；提供"全屏时静默并顺延"；恢复后补弹</td></tr>
+      <tr><td>音频设备频繁切换</td><td>提示音无声</td><td>每次播放前重建输出流；失败降级静默并提示</td></tr>
+      <tr><td>杀毒软件误报自启/托盘</td><td>安装失败或功能受限</td><td>使用 Tauri 官方插件，代码签名，首次启动说明用途</td></tr>
+      <tr><td>休眠唤醒时间跳变</td><td>重复弹窗或漏弹</td><td>以 last_tick 补偿 + occurrence 幂等双保险</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>13. 数据埋点与本地统计</h2>
+  <p>应用不联网、无第三方统计 SDK。以下事件仅写入本地 <code>app_events</code>，用于统计页与问题排查；不记录提醒标题原文、备注内容等隐私文本，仅记录类型与长度。</p>
+  <table>
+    <thead><tr><th style="width:22%">事件</th><th style="width:22%">触发时机</th><th style="width:34%">字段</th><th>用途</th></tr></thead>
+    <tbody>
+      <tr><td><code>app_launch</code></td><td>进程启动完成</td><td>version、os、webview_version、autostart</td><td>启动成功率、环境分布</td></tr>
+      <tr><td><code>timer_start / pause / resume / skip / reset</code></td><td>点击对应按钮</td><td>phase、planned_min、elapsed_sec</td><td>使用深度、跳过率</td></tr>
+      <tr><td><code>timer_complete</code></td><td>阶段自然结束</td><td>phase、planned_min、actual_sec、task_len</td><td>番茄统计、完成率</td></tr>
+      <tr><td><code>reminder_create / update / delete</code></td><td>保存/删除成功</td><td>repeat_type、lead_minutes、has_note、has_custom_sound</td><td>功能使用分布</td></tr>
+      <tr><td><code>reminder_fire</code></td><td>弹窗创建</td><td>occurrence_id、kind、delay_seconds</td><td>触发率、延迟分布</td></tr>
+      <tr><td><code>reminder_ack / snooze</code></td><td>点击确认/稍后</td><td>occurrence_id、snooze_count、latency_sec</td><td>遗漏率、稍后行为</td></tr>
+      <tr><td><code>dnd_enter / dnd_exit</code></td><td>进入/离开免打扰</td><td>behavior、muted_count</td><td>免打扰使用与补弹量</td></tr>
+      <tr><td><code>tray_action</code></td><td>托盘菜单点击</td><td>item</td><td>托盘功能使用频次</td></tr>
+      <tr><td><code>error</code></td><td>音频/数据库/托盘异常</td><td>scope、code（不含堆栈原文）</td><td>故障定位</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>14. 验收场景</h2>
+  <table>
+    <thead><tr><th style="width:8%">编号</th><th style="width:34%">场景与前置</th><th>预期结果</th></tr></thead>
+    <tbody>
+      <tr><td>R-01</td><td>创建今天 15:30 的一次性提醒，关闭主窗口，等待到点</td><td>15:30 后 1 秒内右下角弹窗 + 提示音；弹窗 30 分钟不操作仍在；点击「我已知晓」后消失，列表标记已完成</td></tr>
+      <tr><td>R-02</td><td>创建「每天 08:30」提醒并使用两天</td><td>次日 08:30 再次触发，无需重建；列表下次触发自动滚动到第三天</td></tr>
+      <tr><td>R-03</td><td>创建「每 2 小时、触发 8 次后停止」的提醒</td><td>按 2 小时间隔触发 8 次后自动归档，不再触发</td></tr>
+      <tr><td>R-04</td><td>专注中点击窗口关闭按钮</td><td>窗口隐藏，托盘图标保留，tooltip 仍每秒更新；双击托盘恢复，剩余时间连续</td></tr>
+      <tr><td>R-05</td><td>从托盘菜单点击「暂停专注」</td><td>主窗口按钮同步变为「继续」，剩余时间冻结</td></tr>
+      <tr><td>R-06</td><td>主窗口关闭状态下到点</td><td>仍能弹窗 + 响铃（弹窗独立于主窗口）</td></tr>
+      <tr><td>R-07</td><td>两条提醒同一分钟到期，第一条未确认</td><td>只显示一条，顶部提示「还有 1 条」；确认后 400ms 内显示第二条</td></tr>
+      <tr><td>R-08</td><td>弹窗点击「稍后提醒 5 分钟」</td><td>当前弹窗关闭，5 分钟后再次弹窗；原每天提醒次日时间不变</td></tr>
+      <tr><td>R-09</td><td>免打扰 22:00–08:00，22:30 到期</td><td>不弹窗不出声，托盘角标出现；次日 08:00 补弹并显示延迟 9 小时 30 分</td></tr>
+      <tr><td>R-10</td><td>设置 14:00 提醒后休眠至 16:00 唤醒</td><td>唤醒后 2 秒内补弹，标注「已延迟 2 小时」，仅一次</td></tr>
+      <tr><td>R-11</td><td>运行时把系统时间调后 1 小时</td><td>下次触发按新时间重算，无重复弹窗、无负计时</td></tr>
+      <tr><td>R-12</td><td>应用运行中再次双击快捷方式</td><td>只唤起已有窗口，不出现第二个托盘图标或第二个进程窗口</td></tr>
+      <tr><td>R-13</td><td>删除一条待触发提醒</td><td>二次确认后从列表与队列移除，历史记录仍保留在统计中</td></tr>
+      <tr><td>R-14</td><td>禁用音频设备后触发提醒</td><td>弹窗正常显示，底部提示未检测到音频设备，应用不崩溃</td></tr>
+      <tr><td>R-15</td><td>双屏使用，拔掉副屏后触发提醒</td><td>弹窗仍出现在主屏工作区右下角，不落在屏幕外</td></tr>
+      <tr><td>R-16</td><td>完成 4 个番茄</td><td>第 4 个结束后进入长休 15 分钟，统计环形图休息占比同步增加</td></tr>
+      <tr><td>R-17</td><td>在设置中切换深色主题</td><td>主窗口、抽屉、弹窗、托盘菜单全部切换，无白底残留</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>15. 上线计划</h2>
+  <table>
+    <thead><tr><th style="width:14%">里程碑</th><th style="width:34%">内容</th><th style="width:26%">交付物</th><th>时间</th></tr></thead>
+    <tbody>
+      <tr><td>M1 骨架</td><td>Tauri 工程、主窗口与自绘标题栏、托盘常驻、单实例、设置落库</td><td>可运行骨架、托盘可用</td><td>待排期</td></tr>
+      <tr><td>M2 计时</td><td>专注/短休/长休、自动流转、任务名、今日统计</td><td>计时闭环</td><td>待排期</td></tr>
+      <tr><td>M3 提醒</td><td>提醒 CRUD、重复规则计算、调度器、强弹窗、提示音、免打扰、休眠补偿</td><td>核心提醒链路，可交付内测</td><td>待排期</td></tr>
+      <tr><td>M4 完善</td><td>统计图表、设置全项、深色主题、CSV 导出、更新说明</td><td>发布候选版本</td><td>待排期</td></tr>
+      <tr><td>M5 发布</td><td>安装包签名、WebView2 引导、使用说明、回归 R-01~R-17</td><td>v1.0 安装包</td><td>待排期</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>16. 附录</h2>
+  <h3>16.1 文案清单</h3>
+  <table>
+    <thead><tr><th style="width:22%">位置</th><th style="width:30%">文案</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>首次最小化</td><td>番茄时钟已最小化到系统托盘，计时将继续。</td><td>仅首次提示，气泡 4 秒后自动收</td></tr>
+      <tr><td>退出确认</td><td>退出番茄时钟后，所有提醒将停止。确定退出？</td><td>托盘菜单与设置共用</td></tr>
+      <tr><td>弹窗底部</td><td>此弹窗不会自动关闭，请手动确认。</td><td>常驻提示，确保用户理解 K2</td></tr>
+      <tr><td>提醒空态</td><td>还没有提醒 / 创建一个提醒，到点会在屏幕右下角弹窗提醒，需手动关闭。</td><td>标题 + 说明</td></tr>
+      <tr><td>提醒过期</td><td>该时间已过去，请选择未来的时间。</td><td>一次性提醒校验失败</td></tr>
+      <tr><td>免打扰说明</td><td>时段内不弹窗不出声，时段结束后补弹一次。</td><td>设置页描述</td></tr>
+      <tr><td>数据只读</td><td>数据无法保存，请检查磁盘空间或目录权限。</td><td>落库失败时的顶部提示</td></tr>
+    </tbody>
+  </table>
+  <h3>16.2 快捷键（建议，待确认）</h3>
+  <table>
+    <thead><tr><th style="width:20%">快捷键</th><th style="width:26%">作用</th><th>备注</th></tr></thead>
+    <tbody>
+      <tr><td>空格</td><td>主窗口内开始/暂停计时</td><td>仅在主窗口聚焦且焦点不在输入框时生效</td></tr>
+      <tr><td>Ctrl + Alt + T</td><td>全局显示/隐藏主窗口</td><td>全局快捷键，需在设置中开启，默认关闭</td></tr>
+      <tr><td>Ctrl + N</td><td>新建提醒</td><td>主窗口内</td></tr>
+      <tr><td>Esc</td><td>关闭抽屉 / 关闭弹窗（等同确认）</td><td>弹窗上按 Esc 视为已知晓，避免卡住</td></tr>
+    </tbody>
+  </table>
+  <h3>16.3 待确认事项</h3>
+  <table>
+    <thead><tr><th style="width:8%">编号</th><th style="width:30%">问题</th><th style="width:28%">当前假设</th><th>影响</th></tr></thead>
+    <tbody>
+      <tr><td>C-01</td><td>「工作日」是否需要排除中国法定节假日与调休？</td><td>仅按周一至周五，不含节假日</td><td>影响重复规则与提醒准确性</td></tr>
+      <tr><td>C-02</td><td>弹窗是否允许"自动关闭"选项？</td><td>保留但默认关闭并标注不推荐</td><td>与"防止遗漏"目标存在冲突，建议移除该选项</td></tr>
+      <tr><td>C-03</td><td>用户跨时区旅行时，重复提醒按原时区还是当地墙钟时间？</td><td>按当地墙钟时间重新解释</td><td>影响跨国使用场景</td></tr>
+      <tr><td>C-04</td><td>多显示器时弹窗跟随主屏还是鼠标所在屏？</td><td>主屏为准</td><td>影响双屏体验</td></tr>
+      <tr><td>C-05</td><td>稍后提醒是否需要次数上限？</td><td>同一提醒最多连续稍后 5 次</td><td>避免无限推迟导致遗漏</td></tr>
+      <tr><td>C-06</td><td>是否需要全局快捷键与托盘单击显示窗口？</td><td>全局键默认关闭，托盘单击显示</td><td>影响托盘交互细节</td></tr>
+      <tr><td>C-07</td><td>是否需要导出/导入提醒配置（JSON）以便换机？</td><td>本期只做 CSV 导出统计</td><td>影响迁移能力</td></tr>
+    </tbody>
+  </table>
+</section>

@@ -1,0 +1,873 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>番茄时钟 · 交互原型</title>
+<style>
+:root{
+  --bg:#F6F7F9;--surface:#FFFFFF;--line:#E6E9EF;--line2:#D9DEE7;
+  --t1:#1B2333;--t2:#5C6675;--t3:#8B94A3;
+  --coral:#E85D4A;--coral-w:#FBEDEA;--mint:#12A07C;--mint-w:#E6F6F1;--blue:#3D7BF7;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:#EDEFF3;color:var(--t1);font-family:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+.gallery{display:flex;flex-wrap:wrap;gap:36px;padding:32px;align-items:flex-start}
+.device-wrapper{display:block}
+body.single .device-wrapper{display:none}
+body.single .device-wrapper.active{display:block}
+.cap{font-size:12px;color:#6B7686;margin:0 0 8px 4px;letter-spacing:.3px}
+.device{position:relative;width:1120px;height:720px;background:var(--bg);border:1px solid #DDE2EA;border-radius:14px;overflow:hidden;display:flex;flex-direction:column;font-size:13px;line-height:1.5;box-shadow:0 1px 2px rgba(20,30,50,.04)}
+.ic{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+/* 标题栏 */
+.titlebar{height:38px;flex:0 0 38px;background:#FCFCFD;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 8px 0 14px;gap:10px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
+.logo{width:18px;height:18px;border-radius:6px;background:var(--coral);position:relative}
+.logo::after{content:"";position:absolute;top:-3px;left:6px;width:6px;height:4px;border-radius:2px;background:#3FA46B}
+.tb-note{font-size:11px;color:var(--t3);margin-left:6px}
+.drag{flex:1;height:100%}
+.winbtn{width:30px;height:24px;border:0;background:transparent;border-radius:6px;color:var(--t3);display:grid;place-items:center;cursor:pointer}
+.winbtn:hover{background:#F1F3F7}
+.winbtn.close:hover{background:#FBE4E1;color:var(--coral)}
+/* 主体 */
+.app{flex:1;display:flex;min-height:0}
+.rail{width:82px;flex:0 0 82px;background:#FBFBFC;border-right:1px solid var(--line);padding:14px 0 12px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.rail a{width:58px;height:56px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:var(--t3);text-decoration:none;font-size:11px}
+.rail a.on{background:var(--coral-w);color:var(--coral);font-weight:600}
+.rail a:not(.on):hover{background:#F2F4F8;color:var(--t2)}
+.rail .sp{flex:1}
+.rail .mini{font-size:10px;color:var(--t3);text-align:center;padding:0 8px;line-height:1.45}
+.page{flex:1;min-width:0;padding:22px 26px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.ph{display:flex;align-items:flex-start;gap:12px;margin-bottom:18px}
+.ph h1{margin:0;font-size:20px;font-weight:600;letter-spacing:.2px}
+.ph p{margin:4px 0 0;font-size:12px;color:var(--t3)}
+.ph .sp{flex:1}
+.pill{height:28px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:#fff;font-size:12px;color:var(--t2);display:inline-flex;align-items:center;gap:6px}
+.pill .ic{width:14px;height:14px}
+/* 按钮 */
+.btn{height:36px;padding:0 18px;border-radius:10px;border:1px solid var(--line2);background:#fff;font:inherit;font-size:13px;color:var(--t1);display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;transition:.15s}
+.btn:hover{border-color:#C7CEDB;background:#FCFCFD}
+.btn.pri{background:var(--coral);border-color:var(--coral);color:#fff;font-weight:600}
+.btn.pri:hover{background:#DE4F3C;border-color:#DE4F3C}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--t2)}
+.btn.ghost:hover{background:#F2F4F8;color:var(--t1)}
+.btn.big{height:42px;padding:0 32px;border-radius:11px;font-size:13.5px}
+.btn.sm{height:30px;padding:0 12px;font-size:12px;border-radius:8px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px}
+/* 分段控件 */
+.seg{display:inline-flex;background:#F1F3F7;border-radius:10px;padding:3px;gap:2px}
+.seg button{height:30px;padding:0 18px;border:0;background:transparent;border-radius:8px;font:inherit;font-size:12.5px;color:var(--t2);cursor:pointer}
+.seg button.on{background:#fff;color:var(--t1);font-weight:600;box-shadow:0 1px 3px rgba(20,30,50,.10)}
+/* 番茄计时 */
+.tgrid{flex:1;display:grid;grid-template-columns:1fr 300px;gap:20px;min-height:0}
+.timer{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px 26px 20px}
+.ring{position:relative;width:236px;height:236px;margin:14px 0 2px}
+.ring svg{display:block;transform:rotate(-90deg)}
+.ring-c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+.time{font-size:54px;font-weight:600;letter-spacing:-2px;font-variant-numeric:tabular-nums;line-height:1}
+.rsub{font-size:11.5px;color:var(--t3);letter-spacing:.6px}
+.task{width:100%;max-width:430px;margin-top:4px;display:flex;align-items:center;gap:10px;height:38px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:#FCFCFD}
+.task .lab{font-size:11px;color:var(--t3)}
+.task input{flex:1;border:0;outline:0;background:transparent;font:inherit;font-size:12.5px;color:var(--t1);padding:0;min-width:0}
+.task .ic{width:14px;height:14px;color:var(--t3)}
+.ctrls{display:flex;align-items:center;gap:12px;margin-top:16px}
+.side{display:flex;flex-direction:column;gap:14px;min-height:0}
+.scard{padding:14px 16px;background:#fff;border:1px solid var(--line);border-radius:16px}
+.scard h4{margin:0 0 10px;font-size:11px;color:var(--t3);font-weight:600;letter-spacing:.5px;display:flex;align-items:center;justify-content:space-between}
+.big-num{font-size:28px;font-weight:600;letter-spacing:-1px;line-height:1;font-variant-numeric:tabular-nums}
+.big-num span{font-size:12px;color:var(--t3);font-weight:400;letter-spacing:0}
+.dots{display:flex;gap:6px;margin:11px 0 10px}
+.dot{width:22px;height:6px;border-radius:3px;background:#EDF0F4}
+.dot.f{background:var(--coral)}
+.mrow{display:flex;justify-content:space-between;font-size:12px;color:var(--t2);padding:4px 0}
+.mrow b{color:var(--t1);font-weight:600;font-variant-numeric:tabular-nums}
+.rem{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px dashed var(--line)}
+.rem:first-of-type{border-top:0;padding-top:0}
+.rem .t{font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--coral);flex:0 0 42px}
+.rem .x{font-size:12.5px;color:var(--t1)}
+.rem .m{font-size:11px;color:var(--t3);margin-top:1px}
+.tip{background:#FFF9F7;border:1px solid #F6E3DD;border-radius:14px;padding:11px 13px;font-size:11.5px;color:#8A5B50;line-height:1.6;display:flex;gap:8px}
+.tip .ic{width:15px;height:15px;color:#C4796A;margin-top:1px}
+/* 提醒列表 */
+.toolbar{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.toolbar .sp{flex:1}
+.search{width:230px;height:34px;border:1px solid var(--line);border-radius:10px;background:#fff;display:flex;align-items:center;gap:8px;padding:0 10px}
+.search input{border:0;background:transparent;outline:0;font:inherit;font-size:12.5px;flex:1;min-width:0;color:var(--t1)}
+.search .ic{width:15px;height:15px;color:var(--t3)}
+.list{flex:1;min-height:0;overflow:hidden;background:#fff;border:1px solid var(--line);border-radius:16px}
+.lhead,.lrow{display:grid;grid-template-columns:86px 1fr 128px 150px 62px 64px;align-items:center;gap:10px;padding:0 18px}
+.lhead{height:38px;font-size:11px;color:var(--t3);border-bottom:1px solid var(--line);background:#FCFCFD;border-radius:16px 16px 0 0;letter-spacing:.4px}
+.lrow{height:67px;border-bottom:1px solid #F1F3F7}
+.lrow:last-child{border-bottom:0}
+.lrow:hover{background:#FCFCFD}
+.lt{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.lt small{display:block;font-size:10.5px;color:var(--t3);font-weight:400;margin-top:2px}
+.lname{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+.lnote{font-size:11px;color:var(--t3);margin-top:3px}
+.chip{height:20px;padding:0 8px;border-radius:6px;font-size:10.5px;display:inline-flex;align-items:center;background:#F2F4F8;color:var(--t2);white-space:nowrap}
+.chip.mint{background:var(--mint-w);color:var(--mint)}
+.chip.coral{background:var(--coral-w);color:var(--coral)}
+.chip.gray{background:#F2F4F8;color:var(--t3)}
+.next{font-size:11.5px;color:var(--t2);font-variant-numeric:tabular-nums}
+.next.off{color:var(--t3)}
+.iact{display:flex;gap:2px;justify-content:flex-end}
+.iconbtn{width:28px;height:28px;border:0;background:transparent;border-radius:8px;display:grid;place-items:center;color:var(--t3);cursor:pointer}
+.iconbtn .ic{width:15px;height:15px}
+.iconbtn:hover{background:#F2F4F8;color:var(--t1)}
+.sw{position:relative;display:inline-block;width:36px;height:20px;flex:0 0 auto}
+.sw input{opacity:0;width:0;height:0;position:absolute}
+.sw i{position:absolute;inset:0;background:#DFE3EA;border-radius:999px;transition:.18s;cursor:pointer}
+.sw i::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;top:2px;left:2px;transition:.18s;box-shadow:0 1px 2px rgba(0,0,0,.16)}
+.sw input:checked + i{background:var(--coral)}
+.sw input:checked + i::after{transform:translateX(16px)}
+/* 抽屉 */
+.dim{position:absolute;inset:38px 0 0 0;background:rgba(16,24,40,.28)}
+.drawer{position:absolute;top:48px;right:14px;bottom:14px;width:468px;background:#fff;border-radius:16px;border:1px solid var(--line);display:flex;flex-direction:column;box-shadow:0 18px 48px rgba(16,24,40,.18)}
+.dh{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+.dh h3{margin:0;font-size:15px;font-weight:600}
+.dh .sp{flex:1}
+.dbody{flex:1;overflow:hidden;padding:14px 20px;display:flex;flex-direction:column;gap:13px}
+.f label{display:block;font-size:11.5px;color:var(--t2);margin-bottom:6px}
+.inp{width:100%;height:34px;border:1px solid var(--line2);border-radius:9px;padding:0 11px;font:inherit;font-size:12.5px;color:var(--t1);outline:0;background:#fff}
+.inp:focus{border-color:var(--coral);box-shadow:0 0 0 3px #FBEDEA}
+textarea.inp{height:56px;padding:8px 11px;resize:none;line-height:1.5}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.frow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chipf{height:30px;padding:0 13px;border-radius:8px;border:1px solid var(--line);background:#fff;font:inherit;font-size:12px;color:var(--t2);cursor:pointer}
+.chipf.on{border-color:var(--coral);background:var(--coral-w);color:var(--coral);font-weight:600}
+.fhint{font-size:10.5px;color:var(--t3);margin-top:6px}
+.num{width:62px;height:32px;border:1px solid var(--line2);border-radius:8px;text-align:center;font:inherit;font-size:12.5px;color:var(--t1);outline:0}
+.sel{height:32px;border:1px solid var(--line2);border-radius:8px;background:#fff;font:inherit;font-size:12px;color:var(--t1);padding:0 8px;outline:0}
+.sub{background:#FAFBFC;border:1px solid var(--line);border-radius:11px;padding:11px 12px}
+.dfoot{border-top:1px solid var(--line);padding:12px 20px;display:flex;justify-content:flex-end;gap:10px}
+/* 桌面（弹窗 / 托盘） */
+.device.desk{background:linear-gradient(150deg,#DCE6F3 0%,#EDF1F7 46%,#E3E9F2 100%)}
+.deskbg{position:absolute;inset:0;overflow:hidden}
+.deskbg::before{content:"";position:absolute;left:-90px;top:-120px;width:460px;height:460px;border-radius:50%;background:rgba(255,255,255,.55)}
+.deskbg::after{content:"";position:absolute;right:-60px;bottom:-140px;width:520px;height:400px;border-radius:50%;background:rgba(255,255,255,.4)}
+.taskbar{position:absolute;left:0;right:0;bottom:0;height:46px;background:rgba(255,255,255,.88);border-top:1px solid #E1E7F0;display:flex;align-items:center;padding:0 14px;gap:10px;z-index:3}
+.tk{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;background:rgba(255,255,255,.85);border:1px solid #E4E9F2;color:#5C6675}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:12px;font-size:11.5px;color:#42505F}
+.tray-ic{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:#374151;position:relative}
+.tray-ic.on{background:#DDE6F3;outline:1px solid #C6D5EA}
+.dot-badge{position:absolute;top:2px;right:2px;width:7px;height:7px;border-radius:50%;background:var(--coral);border:1.5px solid #fff}
+.notify{position:absolute;right:22px;bottom:62px;width:400px;background:#fff;border-radius:16px;border:1px solid #E4E8EF;box-shadow:0 18px 44px rgba(16,24,40,.22);overflow:hidden;z-index:2}
+.nt-head{display:flex;gap:10px;padding:13px 14px 9px}
+.nt-ico{width:32px;height:32px;border-radius:9px;background:var(--coral-w);color:var(--coral);display:grid;place-items:center;flex:0 0 auto}
+.nt-head h3{margin:0;font-size:13.5px}
+.nt-head p{margin:2px 0 0;font-size:10.5px;color:var(--t3)}
+.nt-x{margin-left:auto;border:0;background:transparent;width:26px;height:26px;border-radius:7px;color:var(--t3);display:grid;place-items:center;cursor:pointer}
+.nt-x:hover{background:#F2F4F8}
+.nt-body{padding:0 16px 12px 56px;font-size:12.5px;color:var(--t2);line-height:1.65}
+.nt-body em{font-style:normal;color:var(--t1)}
+.nt-foot{display:flex;gap:8px;justify-content:flex-end;padding:0 14px 12px}
+.nt-hint{background:#FCFAF9;border-top:1px solid #F1E7E4;padding:7px 14px;font-size:10.5px;color:#9A7A72;display:flex;align-items:center;gap:6px}
+.nt-hint .ic{width:13px;height:13px}
+.queue{position:absolute;right:22px;bottom:286px;background:#fff;border:1px solid #E4E8EF;border-radius:999px;padding:5px 12px;font-size:11px;color:var(--t2);box-shadow:0 6px 16px rgba(16,24,40,.10);z-index:2}
+.tmenu{position:absolute;right:12px;bottom:54px;width:226px;background:#fff;border:1px solid #E4E8EF;border-radius:10px;box-shadow:0 16px 36px rgba(16,24,40,.22);padding:6px;font-size:12.5px;z-index:4}
+.tmenu .h{padding:8px 10px 9px;border-bottom:1px solid #F0F2F6;margin-bottom:4px}
+.tmenu .h b{font-size:12px}
+.tmenu .h span{display:block;font-size:10.5px;color:var(--t3);margin-top:2px;font-variant-numeric:tabular-nums}
+.tmi{height:30px;border-radius:6px;display:flex;align-items:center;gap:9px;padding:0 10px;color:var(--t1);cursor:pointer;text-decoration:none}
+.tmi:hover{background:var(--coral-w);color:var(--coral)}
+.tmi .ic{width:15px;height:15px;color:var(--t3)}
+.tmi:hover .ic{color:var(--coral)}
+.tmi .kbd{margin-left:auto;font-size:10px;color:var(--t3)}
+.tsep{height:1px;background:#F0F2F6;margin:4px 6px}
+.tmenu .okchk{margin-left:auto;color:var(--mint)}
+/* 统计 */
+.kgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:14px;padding:13px 16px}
+.kpi .l{font-size:11px;color:var(--t3)}
+.kpi .v{font-size:26px;font-weight:600;letter-spacing:-1px;margin-top:6px;font-variant-numeric:tabular-nums}
+.kpi .v small{font-size:11.5px;color:var(--t3);font-weight:400;letter-spacing:0}
+.sgrid{flex:1;display:grid;grid-template-columns:1fr 300px;gap:14px;min-height:0}
+.bars{display:flex;align-items:flex-end;gap:12px;flex:1;min-height:120px;padding:10px 6px 0}
+.barw{flex:1;display:flex;flex-direction:column;align-items:center;gap:8px;height:100%;justify-content:flex-end}
+.bar{width:100%;max-width:38px;background:#F2DCD8;border-radius:6px 6px 3px 3px;position:relative}
+.bar.on{background:var(--coral)}
+.barv{font-size:10.5px;color:var(--t3);font-variant-numeric:tabular-nums}
+.barw span{font-size:10.5px;color:var(--t3)}
+.donut-wrap{position:relative;width:132px;height:132px;margin:4px auto 10px}
+.donut{width:132px;height:132px;border-radius:50%;background:conic-gradient(var(--coral) 0 62%,var(--mint) 62% 84%,#3D7BF7 84% 100%)}
+.donut::after{content:"";position:absolute;inset:22px;background:#fff;border-radius:50%}
+.donut-c{position:absolute;inset:0;display:grid;place-items:center;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.lg{display:flex;justify-content:space-between;font-size:11.5px;color:var(--t2);padding:3px 0}
+.lg i{width:8px;height:8px;border-radius:3px;display:inline-block;margin-right:6px}
+/* 设置 */
+.setgrid{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,minmax(0,1fr));gap:14px;min-height:0;overflow:hidden}
+.sbox{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 16px}
+.sbox h4{margin:0;font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px}
+.sbox h4 .ic{width:14px;height:14px;color:var(--t3)}
+.srow{display:flex;align-items:center;justify-content:space-between;gap:10px;height:35px;border-top:1px solid #F4F6F9;font-size:12px;color:var(--t2)}
+.sbox h4 + .srow{border-top:0}
+.srow .k{color:var(--t1);font-size:12px}
+.srow .d{font-size:10.5px;color:var(--t3);margin-top:1px}
+.srow .sel{height:27px;font-size:11.5px}
+.swatch{display:flex;gap:6px}
+.sw2{width:18px;height:18px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px var(--line2)}
+.sw2.on{box-shadow:0 0 0 2px var(--t2)}
+/* 提示条 */
+.toast{position:absolute;left:50%;bottom:26px;transform:translate(-50%,8px);background:#1B2333;color:#fff;font-size:12px;padding:9px 16px;border-radius:9px;opacity:0;pointer-events:none;transition:.22s;z-index:9;box-shadow:0 8px 20px rgba(16,24,40,.25)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body class="tiled">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2.5h6"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.5 8.5a5.5 5.5 0 1 1 11 0c0 4.6 1.8 5.6 1.8 5.6H4.7s1.8-1 1.8-5.6"/><path d="M10 19a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 5v15h16"/><path d="M8 20v-5M13 20V9M18 20v-8"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8l1.4 2.3 2.7-.5.6 2.7 2.3 1.4-1.3 2.4 1.3 2.4-2.3 1.4-.6 2.7-2.7-.5L12 21.2l-1.4-2.3-2.7.5-.6-2.7L5 15.3l1.3-2.4L5 10.5l2.3-1.4.6-2.7 2.7.5z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24"><path d="M5 5l10 7-10 7z"/><path d="M19 5v14"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v5h5"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M16 4l4 4-11 11H5v-4z"/><path d="M14 6l4 4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 8.5a5 5 0 0 1 0 7"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 17h14"/></symbol>
+    <symbol id="i-max" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v8"/><path d="M7 7a7 7 0 1 0 10 0"/></symbol>
+  </defs>
+</svg>
+
+<div class="gallery">
+
+<!-- P01 专注计时 -->
+<div class="device-wrapper">
+  <p class="cap">P01 · 主窗口 — 专注计时（运行中）</p>
+  <div class="device" id="p01">
+    <div class="titlebar">
+      <div class="brand"><span class="logo"></span>番茄时钟</div>
+      <span class="tb-note">免打扰 已关闭</span>
+      <div class="drag"></div>
+      <button class="winbtn" title="最小化"><svg class="ic" style="width:14px;height:14px"><use href="#i-min"/></svg></button>
+      <button class="winbtn" title="最大化"><svg class="ic" style="width:13px;height:13px"><use href="#i-max"/></svg></button>
+      <button class="winbtn close" title="关闭到托盘"><svg class="ic" style="width:13px;height:13px"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="app">
+      <nav class="rail">
+        <a class="on" href="#p01"><svg class="ic"><use href="#i-timer"/></svg>专注</a>
+        <a href="#p03"><svg class="ic"><use href="#i-bell"/></svg>提醒</a>
+        <a href="#p07"><svg class="ic"><use href="#i-chart"/></svg>统计</a>
+        <a href="#p08"><svg class="ic"><use href="#i-gear"/></svg>设置</a>
+        <span class="sp"></span>
+        <span class="mini">关闭窗口<br>保留在托盘</span>
+      </nav>
+      <main class="page">
+        <div class="ph">
+          <div><h1>专注</h1><p>第 3 个番茄 · 今日目标 8 个</p></div>
+          <span class="sp"></span>
+          <span class="pill"><svg class="ic"><use href="#i-chart"/></svg>12 月 10 日 周三</span>
+        </div>
+        <div class="tgrid">
+          <section class="card timer">
+            <div class="seg">
+              <button class="on">专注</button><button>短休</button><button>长休</button>
+            </div>
+            <div class="ring">
+              <svg viewBox="0 0 236 236" width="236" height="236">
+                <circle cx="118" cy="118" r="100" fill="none" stroke="#F1F3F6" stroke-width="11"/>
+                <circle cx="118" cy="118" r="100" fill="none" stroke="#E85D4A" stroke-width="11" stroke-linecap="round" stroke-dasharray="628" stroke-dashoffset="158"/>
+              </svg>
+              <div class="ring-c">
+                <div class="time" id="p01time">18:42</div>
+                <div class="rsub" id="p01sub">专注中 · 剩余</div>
+              </div>
+            </div>
+            <div class="task">
+              <span class="lab">当前任务</span>
+              <input value="完成番茄时钟 PRD 初稿">
+              <svg class="ic"><use href="#i-edit"/></svg>
+            </div>
+            <div class="ctrls">
+              <button class="btn ghost sm" id="p01reset"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg>重置</button>
+              <button class="btn pri big" id="p01toggle"><svg class="ic" style="width:16px;height:16px"><use href="#i-pause"/></svg><span>暂停</span></button>
+              <button class="btn ghost sm" id="p01skip"><svg class="ic" style="width:14px;height:14px"><use href="#i-skip"/></svg>跳过</button>
+            </div>
+          </section>
+          <aside class="side">
+            <div class="scard">
+              <h4>今日专注</h4>
+              <div class="big-num">3<span> / 8 个番茄</span></div>
+              <div class="dots"><i class="dot f"></i><i class="dot f"></i><i class="dot f"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
+              <div class="mrow"><span>专注时长</span><b>1 小时 15 分</b></div>
+              <div class="mrow"><span>连续打卡</span><b>12 天</b></div>
+            </div>
+            <div class="scard">
+              <h4>接下来 <span style="font-weight:400">今天</span></h4>
+              <div class="rem"><div class="t">15:30</div><div><div class="x">喝水提醒</div><div class="m">每 2 小时 · 每天</div></div></div>
+              <div class="rem"><div class="t">16:00</div><div><div class="x">项目站会</div><div class="m">每周一 / 三 / 五 · 提前 5 分钟</div></div></div>
+              <div class="rem"><div class="t">18:00</div><div><div class="x">下班打卡</div><div class="m">已停用</div></div></div>
+            </div>
+            <div class="tip"><svg class="ic"><use href="#i-info"/></svg><span>关闭窗口不会退出程序，番茄钟会继续在系统托盘运行。</span></div>
+          </aside>
+        </div>
+      </main>
+    </div>
+    <div class="toast" id="p01toast"></div>
+  </div>
+</div>
+
+<!-- P02 休息阶段 -->
+<div class="device-wrapper">
+  <p class="cap">P02 · 主窗口 — 休息阶段（短休，自动流转）</p>
+  <div class="device" id="p02">
+    <div class="titlebar">
+      <div class="brand"><span class="logo"></span>番茄时钟</div>
+      <span class="tb-note">免打扰 已关闭</span>
+      <div class="drag"></div>
+      <button class="winbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-min"/></svg></button>
+      <button class="winbtn"><svg class="ic" style="width:13px;height:13px"><use href="#i-max"/></svg></button>
+      <button class="winbtn close"><svg class="ic" style="width:13px;height:13px"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="app">
+      <nav class="rail">
+        <a class="on" href="#p01"><svg class="ic"><use href="#i-timer"/></svg>专注</a>
+        <a href="#p03"><svg class="ic"><use href="#i-bell"/></svg>提醒</a>
+        <a href="#p07"><svg class="ic"><use href="#i-chart"/></svg>统计</a>
+        <a href="#p08"><svg class="ic"><use href="#i-gear"/></svg>设置</a>
+        <span class="sp"></span>
+        <span class="mini">关闭窗口<br>保留在托盘</span>
+      </nav>
+      <main class="page">
+        <div class="ph">
+          <div><h1>休息</h1><p>已完成 4 个番茄 · 短休 5 分钟</p></div>
+          <span class="sp"></span>
+          <span class="pill"><svg class="ic"><use href="#i-timer"/></svg>今日 3 / 8</span>
+        </div>
+        <div class="tgrid">
+          <section class="card timer">
+            <div class="seg">
+              <button>专注</button><button class="on">短休</button><button>长休</button>
+            </div>
+            <div class="ring">
+              <svg viewBox="0 0 236 236" width="236" height="236">
+                <circle cx="118" cy="118" r="100" fill="none" stroke="#F1F3F6" stroke-width="11"/>
+                <circle cx="118" cy="118" r="100" fill="none" stroke="#12A07C" stroke-width="11" stroke-linecap="round" stroke-dasharray="628" stroke-dashoffset="100"/>
+              </svg>
+              <div class="ring-c">
+                <div class="time" style="color:#12A07C">04:12</div>
+                <div class="rsub">短休中 · 剩余</div>
+              </div>
+            </div>
+            <div class="task">
+              <span class="lab">休息建议</span>
+              <input value="起身活动，远眺 20 英尺外 20 秒" readonly>
+            </div>
+            <div class="ctrls">
+              <button class="btn ghost sm"><svg class="ic" style="width:14px;height:14px"><use href="#i-reset"/></svg>重置</button>
+              <button class="btn big" style="background:#E6F6F1;border-color:#BDE7DA;color:#0F8A6A;font-weight:600"><svg class="ic" style="width:16px;height:16px"><use href="#i-check"/></svg>结束休息</button>
+              <button class="btn ghost sm"><svg class="ic" style="width:14px;height:14px"><use href="#i-skip"/></svg>跳过</button>
+            </div>
+          </section>
+          <aside class="side">
+            <div class="scard">
+              <h4>阶段流转</h4>
+              <div class="mrow" style="padding:6px 0"><span>下一个阶段</span><b>专注 25 分钟</b></div>
+              <div class="mrow" style="padding:6px 0"><span>第 8 个番茄后</span><b>长休 15 分钟</b></div>
+              <div class="mrow" style="padding:6px 0"><span>自动开始下一阶段</span><label class="sw" style="margin-left:auto"><input type="checkbox" checked><i></i></label></div>
+            </div>
+            <div class="scard">
+              <h4>今日专注</h4>
+              <div class="big-num">4<span> / 8 个番茄</span></div>
+              <div class="dots"><i class="dot f"></i><i class="dot f"></i><i class="dot f"></i><i class="dot f"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
+              <div class="mrow"><span>专注时长</span><b>1 小时 40 分</b></div>
+            </div>
+            <div class="tip"><svg class="ic"><use href="#i-info"/></svg><span>每完成 4 个番茄自动进入长休，时长与间隔可在「设置 · 计时」修改。</span></div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- P03 提醒列表 -->
+<div class="device-wrapper">
+  <p class="cap">P03 · 提醒 — 任务列表</p>
+  <div class="device" id="p03">
+    <div class="titlebar">
+      <div class="brand"><span class="logo"></span>番茄时钟</div>
+      <span class="tb-note">免打扰 已关闭</span>
+      <div class="drag"></div>
+      <button class="winbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-min"/></svg></button>
+      <button class="winbtn"><svg class="ic" style="width:13px;height:13px"><use href="#i-max"/></svg></button>
+      <button class="winbtn close"><svg class="ic" style="width:13px;height:13px"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="app">
+      <nav class="rail">
+        <a href="#p01"><svg class="ic"><use href="#i-timer"/></svg>专注</a>
+        <a class="on" href="#p03"><svg class="ic"><use href="#i-bell"/></svg>提醒</a>
+        <a href="#p07"><svg class="ic"><use href="#i-chart"/></svg>统计</a>
+        <a href="#p08"><svg class="ic"><use href="#i-gear"/></svg>设置</a>
+        <span class="sp"></span>
+        <span class="mini">关闭窗口<br>保留在托盘</span>
+      </nav>
+      <main class="page">
+        <div class="ph">
+          <div><h1>提醒</h1><p>共 6 条 · 4 条启用中</p></div>
+          <span class="sp"></span>
+          <button class="btn pri" onclick="location.hash='p04'"><svg class="ic" style="width:15px;height:15px"><use href="#i-plus"/></svg>新建提醒</button>
+        </div>
+        <div class="toolbar">
+          <div class="seg" style="padding:3px">
+            <button class="on">全部</button><button>今天</button><button>启用中</button><button>已完成</button>
+          </div>
+          <div class="sp"></div>
+          <div class="search"><svg class="ic"><use href="#i-search"/></svg><input placeholder="搜索提醒标题"></div>
+        </div>
+        <div class="list">
+          <div class="lhead"><span>时间</span><span>提醒内容</span><span>重复</span><span>下次触发</span><span>启用</span><span style="text-align:right">操作</span></div>
+
+          <div class="lrow">
+            <div class="lt">08:30<small>每天</small></div>
+            <div><div class="lname">晨会提醒</div><div class="lnote">提前 5 分钟 · 清脆铃声</div></div>
+            <div><span class="chip">工作日</span></div>
+            <div class="next">12-11 08:30</div>
+            <div><label class="sw"><input type="checkbox" checked><i></i></label></div>
+            <div class="iact"><button class="iconbtn"><svg class="ic"><use href="#i-edit"/></svg></button><button class="iconbtn"><svg class="ic"><use href="#i-trash"/></svg></button></div>
+          </div>
+
+          <div class="lrow">
+            <div class="lt">15:30<small>今天</small></div>
+            <div><div class="lname">喝水提醒 <span class="chip coral">即将触发</span></div><div class="lnote">每 2 小时 · 音效循环</div></div>
+            <div><span class="chip">自定义间隔</span></div>
+            <div class="next">今天 15:30</div>
+            <div><label class="sw"><input type="checkbox" checked><i></i></label></div>
+            <div class="iact"><button class="iconbtn"><svg class="ic"><use href="#i-edit"/></svg></button><button class="iconbtn"><svg class="ic"><use href="#i-trash"/></svg></button></div>
+          </div>
+
+          <div class="lrow">
+            <div class="lt">16:00<small>今天</small></div>
+            <div><div class="lname">项目站会</div><div class="lnote">提前 5 分钟 · 木鱼声</div></div>
+            <div><span class="chip">每周一 / 三 / 五</span></div>
+            <div class="next">今天 16:00</div>
+            <div><label class="sw"><input type="checkbox" checked><i></i></label></div>
+            <div class="iact"><button class="iconbtn"><svg class="ic"><use href="#i-edit"/></svg></button><button class="iconbtn"><svg class="ic"><use href="#i-trash"/></svg></button></div>
+          </div>
+
+          <div class="lrow">
+            <div class="lt">18:00<small>每天</small></div>
+            <div><div class="lname">下班打卡</div><div class="lnote">静音 · 仅弹窗</div></div>
+            <div><span class="chip">每天</span></div>
+            <div class="next off">已暂停</div>
+            <div><label class="sw"><input type="checkbox"><i></i></label></div>
+            <div class="iact"><button class="iconbtn"><svg class="ic"><use href="#i-edit"/></svg></button><button class="iconbtn"><svg class="ic"><use href="#i-trash"/></svg></button></div>
+          </div>
+
+          <div class="lrow">
+            <div class="lt">09:00<small>12-12</small></div>
+            <div><div class="lname">体检预约</div><div class="lnote">提前 1 天 · 水滴声 · 一次性</div></div>
+            <div><span class="chip gray">不重复</span></div>
+            <div class="next">12-12 09:00</div>
+            <div><label class="sw"><input type="checkbox" checked><i></i></label></div>
+            <div class="iact"><button class="iconbtn"><svg class="ic"><use href="#i-edit"/></svg></button><button class="iconbtn"><svg class="ic"><use href="#i-trash"/></svg></button></div>
+          </div>
+
+          <div class="lrow" style="opacity:.62">
+            <div class="lt">21:00<small>昨天</small></div>
+            <div><div class="lname">服药提醒 <span class="chip mint">已确认</span></div><div class="lnote">每天 · 已于 21:04 确认</div></div>
+            <div><span class="chip">每天</span></div>
+            <div class="next off">下次 今天 21:00</div>
+            <div><label class="sw"><input type="checkbox" checked><i></i></label></div>
+            <div class="iact"><button class="iconbtn"><svg class="ic"><use href="#i-edit"/></svg></button><button class="iconbtn"><svg class="ic"><use href="#i-trash"/></svg></button></div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- P04 新建提醒 -->
+<div class="device-wrapper">
+  <p class="cap">P04 · 新建提醒（抽屉，自定义日期 / 时间 / 重复频率）</p>
+  <div class="device" id="p04">
+    <div class="titlebar">
+      <div class="brand"><span class="logo"></span>番茄时钟</div>
+      <span class="tb-note">免打扰 已关闭</span>
+      <div class="drag"></div>
+      <button class="winbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-min"/></svg></button>
+      <button class="winbtn"><svg class="ic" style="width:13px;height:13px"><use href="#i-max"/></svg></button>
+      <button class="winbtn close"><svg class="ic" style="width:13px;height:13px"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="app">
+      <nav class="rail">
+        <a href="#p01"><svg class="ic"><use href="#i-timer"/></svg>专注</a>
+        <a class="on" href="#p03"><svg class="ic"><use href="#i-bell"/></svg>提醒</a>
+        <a href="#p07"><svg class="ic"><use href="#i-chart"/></svg>统计</a>
+        <a href="#p08"><svg class="ic"><use href="#i-gear"/></svg>设置</a>
+        <span class="sp"></span>
+        <span class="mini">关闭窗口<br>保留在托盘</span>
+      </nav>
+      <main class="page">
+        <div class="ph"><div><h1>提醒</h1><p>共 6 条 · 4 条启用中</p></div></div>
+        <div class="list" style="flex:1">
+          <div class="lhead"><span>时间</span><span>提醒内容</span><span>重复</span><span>下次触发</span><span>启用</span><span style="text-align:right">操作</span></div>
+          <div class="lrow"><div class="lt">08:30<small>每天</small></div><div><div class="lname">晨会提醒</div><div class="lnote">提前 5 分钟 · 清脆铃声</div></div><div><span class="chip">工作日</span></div><div class="next">12-11 08:30</div><div><label class="sw"><input type="checkbox" checked><i></i></label></div><div class="iact"><button class="iconbtn"><svg class="ic"><use href="#i-edit"/></svg></button><button class="iconbtn"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>
+          <div class="lrow"><div class="lt">15:30<small>今天</small></div><div><div class="lname">喝水提醒</div><div class="lnote">每 2 小时 · 音效循环</div></div><div><span class="chip">自定义间隔</span></div><div class="next">今天 15:30</div><div><label class="sw"><input type="checkbox" checked><i></i></label></div><div class="iact"><button class="iconbtn"><svg class="ic"><use href="#i-edit"/></svg></button><button class="iconbtn"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>
+          <div class="lrow"><div class="lt">16:00<small>今天</small></div><div><div class="lname">项目站会</div><div class="lnote">提前 5 分钟 · 木鱼声</div></div><div><span class="chip">每周一 / 三 / 五</span></div><div class="next">今天 16:00</div><div><label class="sw"><input type="checkbox" checked><i></i></label></div><div class="iact"><button class="iconbtn"><svg class="ic"><use href="#i-edit"/></svg></button><button class="iconbtn"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>
+          <div class="lrow"><div class="lt">18:00<small>每天</small></div><div><div class="lname">下班打卡</div><div class="lnote">静音 · 仅弹窗</div></div><div><span class="chip">每天</span></div><div class="next off">已暂停</div><div><label class="sw"><input type="checkbox"><i></i></label></div><div class="iact"><button class="iconbtn"><svg class="ic"><use href="#i-edit"/></svg></button><button class="iconbtn"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>
+        </div>
+      </main>
+    </div>
+    <div class="dim"></div>
+    <aside class="drawer" id="drawer">
+      <div class="dh">
+        <h3>新建提醒</h3>
+        <span class="sp"></span>
+        <button class="iconbtn" onclick="closeDrawer()"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="dbody">
+        <div class="f">
+          <label>提醒标题 <span style="color:#E85D4A">*</span></label>
+          <input class="inp" value="喝水提醒" maxlength="50">
+          <div class="fhint">最多 50 个字符，将作为弹窗标题显示</div>
+        </div>
+        <div class="duo">
+          <div class="f"><label>日期</label><input class="inp" type="date" value="2026-12-10"></div>
+          <div class="f"><label>时间</label><input class="inp" type="time" value="15:30"></div>
+        </div>
+        <div class="f">
+          <label>重复频率</label>
+          <div class="frow" id="freqChips">
+            <button class="chipf">不重复</button>
+            <button class="chipf">每天</button>
+            <button class="chipf">工作日</button>
+            <button class="chipf">每周</button>
+            <button class="chipf">每月</button>
+            <button class="chipf on">自定义间隔</button>
+          </div>
+          <div class="fhint" id="freqHint">按固定间隔反复提醒，适合喝水、久坐、护眼等习惯类提醒</div>
+        </div>
+        <div class="sub" id="freqCustom">
+          <div class="frow" style="font-size:12px;color:var(--t2)">
+            每 <input class="num" value="2"> <select class="sel"><option>小时</option><option>分钟</option><option>天</option></select>
+            <span style="color:var(--t3)">重复</span>
+            <span style="margin-left:auto;color:var(--t3)">结束</span>
+            <select class="sel"><option>触发 8 次后</option><option>截止 2026-12-31</option><option>永不</option></select>
+          </div>
+          <div class="fhint">仅在 08:00–22:00 内触发，超出区间顺延至次日 08:00（跟随免打扰设置）</div>
+        </div>
+        <div class="duo">
+          <div class="f"><label>提前提醒</label><select class="inp"><option>准时提醒</option><option selected>提前 5 分钟</option><option>提前 10 分钟</option><option>提前 1 天</option></select></div>
+          <div class="f"><label>提示音</label><select class="inp"><option selected>清脆铃声</option><option>木鱼声</option><option>水滴声</option><option>轻柔钢琴</option><option>静音</option></select></div>
+        </div>
+        <div class="f"><label>备注（可选）</label><textarea class="inp" placeholder="补充说明，会显示在提醒弹窗中">已连续专注 45 分钟，起来活动一下</textarea></div>
+      </div>
+      <div class="dfoot">
+        <button class="btn" onclick="closeDrawer()">取消</button>
+        <button class="btn pri" onclick="saveReminder()">保存提醒</button>
+      </div>
+    </aside>
+    <div class="toast" id="p04toast"></div>
+  </div>
+</div>
+
+<!-- P05 桌面强提醒弹窗 -->
+<div class="device-wrapper">
+  <p class="cap">P05 · 桌面强提醒弹窗（右下角，需手动关闭）</p>
+  <div class="device desk" id="p05">
+    <div class="deskbg"></div>
+    <div class="queue" id="p05queue">还有 1 条提醒等待显示</div>
+    <div class="notify" id="p05notify">
+      <div class="nt-head">
+        <div class="nt-ico"><svg class="ic" style="width:17px;height:17px"><use href="#i-bell"/></svg></div>
+        <div>
+          <h3>喝水提醒</h3>
+          <p>今天 15:30 · 每 2 小时重复</p>
+        </div>
+        <button class="nt-x" onclick="dismissNotify('已关闭弹窗（模拟）')"><svg class="ic" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="nt-body">
+        <em>已连续专注 45 分钟</em>，起来活动一下，喝口水。<br>
+        <span style="font-size:11.5px;color:#8B94A3">备注：完成本轮番茄后记得提交 PRD 初稿</span>
+      </div>
+      <div class="nt-foot">
+        <button class="btn" onclick="snoozeNotify()">稍后提醒 5 分钟</button>
+        <button class="btn pri" onclick="dismissNotify('已确认，提醒关闭（模拟）')">我已知晓</button>
+      </div>
+      <div class="nt-hint"><svg class="ic"><use href="#i-sound"/></svg>提示音播放中（第 1 遍 / 共 3 遍）· 弹窗不会自动关闭</div>
+    </div>
+    <div class="taskbar">
+      <div class="tk"><svg class="ic" style="width:15px;height:15px"><use href="#i-monitor"/></svg></div>
+      <div class="tk"><svg class="ic" style="width:15px;height:15px"><use href="#i-search"/></svg></div>
+      <div class="tk" style="border-color:#E85D4A;background:#FBEDEA;color:#E85D4A"><svg class="ic" style="width:15px;height:15px"><use href="#i-timer"/></svg></div>
+      <div class="tb-right">
+        <span>中文</span>
+        <span>网络</span>
+        <div class="tray-ic on"><svg class="ic" style="width:15px;height:15px"><use href="#i-timer"/></svg><span class="dot-badge"></span></div>
+        <div style="text-align:right;line-height:1.35"><div>15:30</div><div style="font-size:10px;color:#6B7686">2026/12/10</div></div>
+      </div>
+    </div>
+    <div class="toast" id="p05toast"></div>
+  </div>
+</div>
+
+<!-- P06 托盘菜单 -->
+<div class="device-wrapper">
+  <p class="cap">P06 · 系统托盘 — 右键菜单（常驻运行）</p>
+  <div class="device desk" id="p06">
+    <div class="deskbg"></div>
+    <div class="tmenu">
+      <div class="h"><b>番茄时钟</b><span>专注中 · 剩余 18:42</span></div>
+      <a class="tmi" href="#p01"><svg class="ic"><use href="#i-monitor"/></svg>显示主窗口<span class="kbd">双击图标</span></a>
+      <div class="tmi"><svg class="ic"><use href="#i-pause"/></svg>暂停专注</div>
+      <div class="tmi"><svg class="ic"><use href="#i-skip"/></svg>切换到短休</div>
+      <div class="tmi" onclick="location.hash='p03'"><svg class="ic"><use href="#i-plus"/></svg>新建提醒</div>
+      <div class="tsep"></div>
+      <div class="tmi"><svg class="ic"><use href="#i-moon"/></svg>免打扰<span class="okchk"><svg class="ic" style="width:14px;height:14px"><use href="#i-check"/></svg></span></div>
+      <div class="tmi" onclick="location.hash='p08'"><svg class="ic"><use href="#i-gear"/></svg>设置</div>
+      <div class="tsep"></div>
+      <div class="tmi"><svg class="ic"><use href="#i-power"/></svg>退出番茄时钟</div>
+    </div>
+    <div class="taskbar">
+      <div class="tk"><svg class="ic" style="width:15px;height:15px"><use href="#i-monitor"/></svg></div>
+      <div class="tk"><svg class="ic" style="width:15px;height:15px"><use href="#i-search"/></svg></div>
+      <div class="tk" style="border-color:#E85D4A;background:#FBEDEA;color:#E85D4A"><svg class="ic" style="width:15px;height:15px"><use href="#i-timer"/></svg></div>
+      <div class="tb-right">
+        <span>中文</span>
+        <span>网络</span>
+        <div class="tray-ic on" style="outline-offset:1px"><svg class="ic" style="width:15px;height:15px"><use href="#i-timer"/></svg></div>
+        <div style="text-align:right;line-height:1.35"><div>15:12</div><div style="font-size:10px;color:#6B7686">2026/12/10</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- P07 统计 -->
+<div class="device-wrapper">
+  <p class="cap">P07 · 统计 — 专注与提醒完成情况</p>
+  <div class="device" id="p07">
+    <div class="titlebar">
+      <div class="brand"><span class="logo"></span>番茄时钟</div>
+      <span class="tb-note">免打扰 已关闭</span>
+      <div class="drag"></div>
+      <button class="winbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-min"/></svg></button>
+      <button class="winbtn"><svg class="ic" style="width:13px;height:13px"><use href="#i-max"/></svg></button>
+      <button class="winbtn close"><svg class="ic" style="width:13px;height:13px"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="app">
+      <nav class="rail">
+        <a href="#p01"><svg class="ic"><use href="#i-timer"/></svg>专注</a>
+        <a href="#p03"><svg class="ic"><use href="#i-bell"/></svg>提醒</a>
+        <a class="on" href="#p07"><svg class="ic"><use href="#i-chart"/></svg>统计</a>
+        <a href="#p08"><svg class="ic"><use href="#i-gear"/></svg>设置</a>
+        <span class="sp"></span>
+        <span class="mini">关闭窗口<br>保留在托盘</span>
+      </nav>
+      <main class="page">
+        <div class="ph">
+          <div><h1>统计</h1><p>12 月 04 日 — 12 月 10 日 · 本周</p></div>
+          <span class="sp"></span>
+          <div class="seg"><button class="on">本周</button><button>本月</button><button>全部</button></div>
+        </div>
+        <div class="kgrid">
+          <div class="kpi"><div class="l">今日番茄</div><div class="v">6<small> / 8 个</small></div></div>
+          <div class="kpi"><div class="l">本周番茄</div><div class="v">28<small> 个</small></div></div>
+          <div class="kpi"><div class="l">专注总时长</div><div class="v">11<small> 小时 40 分</small></div></div>
+          <div class="kpi"><div class="l">提醒完成率</div><div class="v">96<small> %</small></div></div>
+        </div>
+        <div class="sgrid">
+          <div class="card" style="padding:14px 16px;display:flex;flex-direction:column">
+            <div style="font-size:12px;font-weight:600;display:flex;justify-content:space-between;align-items:center">每日专注番茄数<span class="chip mint">今天 6 个</span></div>
+            <div class="bars">
+              <div class="barw"><div class="bar" style="height:45%"></div><span>周四</span></div>
+              <div class="barw"><div class="bar" style="height:70%"></div><span>周五</span></div>
+              <div class="barw"><div class="bar" style="height:58%"></div><span>周六</span></div>
+              <div class="barw"><div class="bar" style="height:32%"></div><span>周日</span></div>
+              <div class="barw"><div class="bar" style="height:82%"></div><span>周一</span></div>
+              <div class="barw"><div class="bar" style="height:64%"></div><span>周二</span></div>
+              <div class="barw"><div class="bar on" style="height:88%"></div><span>今天</span></div>
+            </div>
+            <div style="display:flex;gap:16px;font-size:11px;color:#8B94A3;border-top:1px solid #F1F3F7;padding-top:9px;margin-top:auto">
+              <span>最高 6 个 / 天</span><span>日均 4 个</span><span>超目标 2 天</span>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div class="card" style="padding:14px 16px">
+              <div style="font-size:12px;font-weight:600;margin-bottom:2px">时间分布</div>
+              <div class="donut-wrap"><div class="donut"></div><div class="donut-c">6 / 8</div></div>
+              <div class="lg"><span><i style="background:#E85D4A"></i>专注</span><b>62%</b></div>
+              <div class="lg"><span><i style="background:#12A07C"></i>短休</span><b>22%</b></div>
+              <div class="lg"><span><i style="background:#3D7BF7"></i>长休</span><b>16%</b></div>
+            </div>
+            <div class="card" style="padding:12px 16px;flex:1">
+              <div style="font-size:12px;font-weight:600;margin-bottom:6px">最近提醒记录</div>
+              <div class="lg" style="padding:4px 0"><span>15:30 喝水提醒</span><span style="color:#12A07C">已确认</span></div>
+              <div class="lg" style="padding:4px 0"><span>12:30 午休站起</span><span style="color:#8B94A3">已稍后</span></div>
+              <div class="lg" style="padding:4px 0"><span>08:30 晨会提醒</span><span style="color:#12A07C">已确认</span></div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- P08 设置 -->
+<div class="device-wrapper">
+  <p class="cap">P08 · 设置 — 常规 / 计时 / 提醒 / 声音 / 免打扰 / 外观</p>
+  <div class="device" id="p08">
+    <div class="titlebar">
+      <div class="brand"><span class="logo"></span>番茄时钟</div>
+      <span class="tb-note">免打扰 已开启</span>
+      <div class="drag"></div>
+      <button class="winbtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-min"/></svg></button>
+      <button class="winbtn"><svg class="ic" style="width:13px;height:13px"><use href="#i-max"/></svg></button>
+      <button class="winbtn close"><svg class="ic" style="width:13px;height:13px"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="app">
+      <nav class="rail">
+        <a href="#p01"><svg class="ic"><use href="#i-timer"/></svg>专注</a>
+        <a href="#p03"><svg class="ic"><use href="#i-bell"/></svg>提醒</a>
+        <a href="#p07"><svg class="ic"><use href="#i-chart"/></svg>统计</a>
+        <a class="on" href="#p08"><svg class="ic"><use href="#i-gear"/></svg>设置</a>
+        <span class="sp"></span>
+        <span class="mini">关闭窗口<br>保留在托盘</span>
+      </nav>
+      <main class="page">
+        <div class="ph">
+          <div><h1>设置</h1><p>所有设置即时生效，保存在本机</p></div>
+          <span class="sp"></span>
+          <span class="pill"><svg class="ic"><use href="#i-info"/></svg>版本 1.0.0</span>
+        </div>
+        <div class="setgrid">
+          <div class="sbox">
+            <h4><svg class="ic"><use href="#i-monitor"/></svg>常规</h4>
+            <div class="srow"><div><div class="k">开机自动启动</div><div class="d">登录系统后在托盘静默运行</div></div><label class="sw"><input type="checkbox"><i></i></label></div>
+            <div class="srow"><div class="k">关闭窗口时</div><select class="sel"><option selected>最小化到托盘</option><option>退出程序</option><option>每次询问</option></select></div>
+            <div class="srow"><div class="k">启动时显示主窗口</div><label class="sw"><input type="checkbox" checked><i></i></label></div>
+          </div>
+          <div class="sbox">
+            <h4><svg class="ic"><use href="#i-timer"/></svg>计时</h4>
+            <div class="srow"><div class="k">专注时长</div><div class="frow"><input class="num" value="25" style="height:27px;width:56px"><span style="font-size:11.5px;color:#8B94A3">分钟</span></div></div>
+            <div class="srow"><div class="k">短休 / 长休</div><div class="frow"><input class="num" value="5" style="height:27px;width:46px"><input class="num" value="15" style="height:27px;width:46px"></div></div>
+            <div class="srow"><div><div class="k">长休间隔</div><div class="d">每 4 个番茄进入一次长休</div></div><label class="sw"><input type="checkbox" checked><i></i></label></div>
+          </div>
+          <div class="sbox">
+            <h4><svg class="ic"><use href="#i-bell"/></svg>提醒弹窗</h4>
+            <div class="srow"><div class="k">弹窗位置</div><select class="sel"><option selected>屏幕右下角</option><option>屏幕右上角</option><option>屏幕居中</option></select></div>
+            <div class="srow"><div class="k">窗口置顶</div><label class="sw"><input type="checkbox" checked><i></i></label></div>
+            <div class="srow"><div><div class="k">自动关闭弹窗</div><div class="d">关闭后需手动确认，防止遗漏</div></div><label class="sw"><input type="checkbox"><i></i></label></div>
+            <div class="srow"><div class="k">稍后提醒默认时长</div><select class="sel"><option selected>5 分钟</option><option>10 分钟</option><option>15 分钟</option></select></div>
+          </div>
+          <div class="sbox">
+            <h4><svg class="ic"><use href="#i-sound"/></svg>声音</h4>
+            <div class="srow"><div class="k">提示音</div><select class="sel"><option selected>清脆铃声</option><option>木鱼声</option><option>水滴声</option><option>轻柔钢琴</option></select></div>
+            <div class="srow"><div class="k">音量</div><div class="frow"><input type="range" min="0" max="100" value="70" style="width:96px;accent-color:#E85D4A"><span style="font-size:11.5px;color:#8B94A3;width:30px">70%</span></div></div>
+            <div class="srow"><div class="k">循环播放</div><select class="sel"><option selected>3 遍后停止</option><option>1 遍</option><option>持续到确认</option></select></div>
+          </div>
+          <div class="sbox">
+            <h4><svg class="ic"><use href="#i-moon"/></svg>免打扰</h4>
+            <div class="srow"><div class="k">开启免打扰时段</div><label class="sw"><input type="checkbox" checked><i></i></label></div>
+            <div class="srow"><div class="k">时段</div><div class="frow"><input class="num" value="22:00" style="height:27px;width:70px;font-size:11.5px"><span style="color:#8B94A3">—</span><input class="num" value="08:00" style="height:27px;width:70px;font-size:11.5px"></div></div>
+            <div class="srow"><div><div class="k">时段内提醒</div><div class="d">不弹窗不出声，时段结束后补弹一次</div></div><select class="sel"><option selected>静默并补弹</option><option>仅托盘角标</option></select></div>
+          </div>
+          <div class="sbox">
+            <h4><svg class="ic"><use href="#i-gear"/></svg>外观与数据</h4>
+            <div class="srow"><div class="k">主题</div><div class="seg" style="padding:2px"><button style="height:24px;padding:0 10px;font-size:11px" class="on">浅色</button><button style="height:24px;padding:0 10px;font-size:11px">深色</button><button style="height:24px;padding:0 10px;font-size:11px">跟随系统</button></div></div>
+            <div class="srow"><div class="k">强调色</div><div class="swatch"><span class="sw2 on" style="background:#E85D4A"></span><span class="sw2" style="background:#12A07C"></span><span class="sw2" style="background:#3D7BF7"></span><span class="sw2" style="background:#8A6BE8"></span></div></div>
+            <div class="srow"><div><div class="k">本地数据</div><div class="d">SQLite · 保留最近 365 天</div></div><button class="btn sm">导出 CSV</button></div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+</div>
+<script>
+// 原型：内存模拟，刷新即重置；不代表真实计时精度、系统托盘或通知能力已验证
+const wrappers=[...document.querySelectorAll('.device-wrapper')];
+const ids=wrappers.map(w=>w.querySelector('.device').id);
+function navigate(){
+  const id=location.hash.slice(1);
+  const single=Boolean(id)&&ids.includes(id);
+  document.body.classList.toggle('single',single);
+  wrappers.forEach(w=>w.classList.toggle('active',w.querySelector('.device').id===id));
+  if(single&&window.parent!==window)window.parent.postMessage({type:'page-changed',page:id},'*');
+}
+window.addEventListener('hashchange',navigate);
+window.addEventListener('message',e=>{
+  if(e.source!==window.parent||!e.data||e.data.type!=='navigate')return;
+  if(ids.includes(e.data.page))location.hash=e.data.page;
+});
+function toast(id,msg){
+  const t=document.getElementById(id);if(!t)return;
+  t.textContent=msg;t.classList.add('on');
+  clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),2200);
+}
+// 分段控件通用切换
+document.addEventListener('click',e=>{
+  const b=e.target.closest('.seg button');
+  if(!b||!b.parentElement)return;
+  [...b.parentElement.children].forEach(x=>x.classList.toggle('on',x===b));
+});
+// P01 开始 / 暂停
+let paused=false;
+const p01toggle=document.getElementById('p01toggle');
+if(p01toggle){
+  p01toggle.onclick=()=>{
+    paused=!paused;
+    const ring=p01toggle.closest('.timer').querySelector('circle:nth-of-type(2)');
+    p01toggle.innerHTML=paused
+      ? '<svg class="ic" style="width:16px;height:16px"><use href="#i-play"/></svg><span>继续</span>'
+      : '<svg class="ic" style="width:16px;height:16px"><use href="#i-pause"/></svg><span>暂停</span>';
+    document.getElementById('p01sub').textContent=paused?'已暂停 · 剩余':'专注中 · 剩余';
+    if(ring)ring.setAttribute('stroke',paused?'#E3B3AB':'#E85D4A');
+    toast('p01toast',paused?'计时已暂停（模拟）':'计时继续（模拟）');
+  };
+  document.getElementById('p01reset').onclick=()=>toast('p01toast','已重置为 25:00（模拟）');
+  document.getElementById('p01skip').onclick=()=>toast('p01toast','已跳过本阶段，进入短休（模拟）');
+}
+// P04 重复频率切换
+const chips=document.getElementById('freqChips');
+if(chips){
+  [...chips.children].forEach(c=>{
+    c.onclick=()=>{
+      [...chips.children].forEach(x=>x.classList.toggle('on',x===c));
+      const custom=document.getElementById('freqCustom');
+      custom.style.display=c.textContent==='自定义间隔'?'':'none';
+      document.getElementById('freqHint').textContent={
+        '不重复':'仅提醒一次，触发并确认后自动归档',
+        '每天':'每天同一时间提醒',
+        '工作日':'周一至周五同一时间提醒，周末自动跳过',
+        '每周':'按所选星期重复提醒',
+        '每月':'按所选日期重复，当月无该日期时取当月最后一天',
+        '自定义间隔':'按固定间隔反复提醒，适合喝水、久坐、护眼等习惯类提醒'
+      }[c.textContent]||'';
+    };
+  });
+}
+function closeDrawer(){
+  const d=document.getElementById('drawer');if(!d)return;
+  d.style.display='none';
+  const dim=document.querySelector('#p04 .dim');if(dim)dim.style.display='none';
+  toast('p04toast','已取消，未保存（模拟）');
+}
+function saveReminder(){
+  closeDrawer();
+  toast('p04toast','已保存：每 2 小时提醒，共 8 次（模拟）');
+}
+// P05 弹窗
+function dismissNotify(msg){
+  const n=document.getElementById('p05notify');
+  if(n)n.style.display='none';
+  const q=document.getElementById('p05queue');if(q)q.style.display='none';
+  toast('p05toast',msg);
+}
+function snoozeNotify(){
+  dismissNotify('已稍后 5 分钟，15:35 再次提醒（模拟）');
+}
+navigate();
+</script>
+</body>
+</html>
