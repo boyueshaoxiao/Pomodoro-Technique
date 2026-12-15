@@ -137,10 +137,9 @@ pub fn load_fonts(ctx: &Context) {
     let mut fonts = egui::FontDefinitions::default();
     for path in candidates {
         if let Ok(bytes) = std::fs::read(path) {
-            fonts.font_data.insert(
-                "cjk".to_owned(),
-                egui::FontData::from_owned(bytes),
-            );
+            fonts
+                .font_data
+                .insert("cjk".to_owned(), egui::FontData::from_owned(bytes));
             fonts
                 .families
                 .entry(FontFamily::Proportional)

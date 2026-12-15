@@ -148,10 +148,8 @@ impl Freq {
                 if days.is_empty() {
                     "每周（未选）".into()
                 } else {
-                    let s: Vec<String> = days
-                        .iter()
-                        .map(|d| weekday_short(*d).to_string())
-                        .collect();
+                    let s: Vec<String> =
+                        days.iter().map(|d| weekday_short(*d).to_string()).collect();
                     format!("每周 {}", s.join(""))
                 }
             }
@@ -224,18 +222,18 @@ impl Reminder {
     }
 
     pub fn anchor(&self) -> NaiveDateTime {
-        let d = NaiveDate::parse_from_str(&self.date, "%Y-%m-%d")
-            .unwrap_or_else(|_| now().date());
+        let d = NaiveDate::parse_from_str(&self.date, "%Y-%m-%d").unwrap_or_else(|_| now().date());
         let t = chrono::NaiveTime::parse_from_str(&self.time, "%H:%M")
-            .unwrap_or_else(|_| {
-                chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap()
-            });
+            .unwrap_or_else(|_| chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap());
         d.and_time(t)
     }
 
     /// 重新计算下一次触发，起点为 `from`。
     pub fn refresh_next(&mut self, from: i64) {
-        self.next_fire = self.freq.next_after(self.anchor(), from_ts(from)).map(to_ts);
+        self.next_fire = self
+            .freq
+            .next_after(self.anchor(), from_ts(from))
+            .map(to_ts);
     }
 
     pub fn schedule_text(&self) -> String {
@@ -571,9 +569,147 @@ pub struct PowerTask {
     pub at: i64,
 }
 
+/// 当前落盘数据结构版本。
+/// v1 = 初始结构（settings/reminders/sessions/pomo/power）+ P0 新增 tasks。
+/// 后续阶段引入 FocusRecord 时升为 v2，并在 store 中登记迁移步骤。
+pub fn current_schema_version() -> u32 {
+    1
+}
+
+/// 任务优先级。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum TaskPriority {
+    Low,
+    Medium,
+    High,
+}
+
+impl Default for TaskPriority {
+    fn default() -> Self {
+        TaskPriority::Medium
+    }
+}
+
+impl TaskPriority {
+    pub fn label(self) -> &'static str {
+        match self {
+            TaskPriority::Low => "低",
+            TaskPriority::Medium => "中",
+            TaskPriority::High => "高",
+        }
+    }
+
+    /// 排序权重：高在前。
+    pub fn rank(self) -> u32 {
+        match self {
+            TaskPriority::High => 0,
+            TaskPriority::Medium => 1,
+            TaskPriority::Low => 2,
+        }
+    }
+}
+
+/// 任务状态。
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum TaskStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Archived,
+}
+
+impl Default for TaskStatus {
+    fn default() -> Self {
+        TaskStatus::Pending
+    }
+}
+
+impl TaskStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            TaskStatus::Pending => "待办",
+            TaskStatus::InProgress => "进行中",
+            TaskStatus::Completed => "已完成",
+            TaskStatus::Archived => "已归档",
+        }
+    }
+}
+
+/// 一条任务（与提醒独立的数据模型）。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Task {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub priority: TaskPriority,
+    #[serde(default)]
+    pub status: TaskStatus,
+    #[serde(default = "default_one")]
+    pub estimated_pomodoros: u32,
+    #[serde(default)]
+    pub due_at: Option<i64>,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+    #[serde(default)]
+    pub completed_at: Option<i64>,
+}
+
+fn default_one() -> u32 {
+    1
+}
+
+impl Default for Task {
+    fn default() -> Self {
+        let t = to_ts(now());
+        Self {
+            id: String::new(),
+            title: String::new(),
+            description: String::new(),
+            priority: TaskPriority::Medium,
+            status: TaskStatus::Pending,
+            estimated_pomodoros: 1,
+            due_at: None,
+            created_at: t,
+            updated_at: t,
+            completed_at: None,
+        }
+    }
+}
+
+impl Task {
+    /// 新建任务：默认中优先级、预计 1 个番茄、状态待办（§5.3）。
+    pub fn new(title: &str) -> Self {
+        let mut t = Self::default();
+        t.id = format!("t{}", now().and_utc().timestamp_millis());
+        t.title = title.to_string();
+        t
+    }
+
+    /// 切换状态并维护完成时间：进入已完成时记录，离开已完成时清除（§5.5）。
+    pub fn set_status(&mut self, status: TaskStatus) {
+        let t = to_ts(now());
+        if status == TaskStatus::Completed && self.completed_at.is_none() {
+            self.completed_at = Some(t);
+        } else if status != TaskStatus::Completed {
+            self.completed_at = None;
+        }
+        self.status = status;
+        self.updated_at = t;
+    }
+}
+
 /// 落盘结构。
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Persist {
+    /// 无此字段的旧文件按当前版本载入（迁移框架见 store.rs）。
+    #[serde(default = "current_schema_version")]
+    pub schema_version: u32,
     pub settings: Settings,
     pub reminders: Vec<Reminder>,
     pub sessions: Vec<Session>,
@@ -581,4 +717,21 @@ pub struct Persist {
     /// 已安排的定时关机/重启；老数据没有这个字段时按 None 处理
     #[serde(default)]
     pub power: Option<PowerTask>,
+    /// V2.0 P0 新增任务；老数据没有时为空。
+    #[serde(default)]
+    pub tasks: Vec<Task>,
+}
+
+impl Default for Persist {
+    fn default() -> Self {
+        Self {
+            schema_version: current_schema_version(),
+            settings: Settings::default(),
+            reminders: Vec::new(),
+            sessions: Vec::new(),
+            pomo: Pomodoro::default(),
+            power: None,
+            tasks: Vec::new(),
+        }
+    }
 }

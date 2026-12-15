@@ -15,7 +15,7 @@ use crate::theme::{self, Palette};
 use crate::tray::{self, Tray};
 use crate::weather::Kind;
 
-const PAGES: [&str; 4] = ["计时", "提醒", "统计", "设置"];
+const PAGES: [&str; 5] = ["计时", "提醒", "任务", "统计", "设置"];
 pub const WIN_W: f32 = 1004.0;
 pub const WIN_H: f32 = 660.0;
 /// 主窗口标题：Win32 侧（圆角、最小化判断）靠它找窗口，必须与 `main.rs` 里的 `with_title` 一致
@@ -37,6 +37,12 @@ enum Act {
     Snooze,
     ClearSessions,
     OpenDataDir,
+    // V2.0 P0 任务管理
+    NewTask,
+    SaveTask,
+    CancelTask,
+    DeleteTask(String),
+    SetTaskStatus(String, TaskStatus),
 }
 
 /// 新建/编辑提醒的表单。
@@ -135,7 +141,11 @@ impl Form {
             repeat: r.repeat_sound,
             snooze: r.snooze_min,
             auto_close: r.auto_close_sec > 0,
-            auto_close_sec: if r.auto_close_sec > 0 { r.auto_close_sec } else { 10 },
+            auto_close_sec: if r.auto_close_sec > 0 {
+                r.auto_close_sec
+            } else {
+                10
+            },
             err: String::new(),
         }
     }
@@ -159,12 +169,78 @@ impl Form {
             4 => Freq::Monthly(self.month_day.clamp(1, 31)),
             _ => Freq::Interval(self.interval.clamp(1, 1440)),
         };
-        let date = format!("{:04}-{:02}-{:02}", self.y, self.m.clamp(1, 12), self.d.clamp(1, 31));
+        let date = format!(
+            "{:04}-{:02}-{:02}",
+            self.y,
+            self.m.clamp(1, 12),
+            self.d.clamp(1, 31)
+        );
         if chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_err() {
             return Err("日期不合法".into());
         }
         let time = format!("{:02}:{:02}", self.hh.min(23), self.mm.min(59));
         Ok((title, freq, date, time))
+    }
+}
+
+/// 新建任务表单（P0 不提供编辑入口）。
+#[derive(Clone)]
+struct TaskForm {
+    open: bool,
+    title: String,
+    description: String,
+    priority: TaskPriority,
+    estimated: u32,
+    has_due: bool,
+    y: i32,
+    m: u32,
+    d: u32,
+    hh: u32,
+    mm: u32,
+    err: String,
+}
+
+impl TaskForm {
+    fn blank() -> Self {
+        let n = now() + chrono::Duration::days(1);
+        Self {
+            open: true,
+            title: String::new(),
+            description: String::new(),
+            priority: TaskPriority::Medium,
+            estimated: 1,
+            has_due: false,
+            y: chrono::Datelike::year(&n),
+            m: chrono::Datelike::month(&n),
+            d: chrono::Datelike::day(&n),
+            hh: 18,
+            mm: 0,
+            err: String::new(),
+        }
+    }
+
+    /// 校验并返回 (标题, 描述, 优先级, 预计番茄, 截止时间戳)
+    fn build(&self) -> Result<(String, String, TaskPriority, u32, Option<i64>), String> {
+        let title = self.title.trim();
+        if title.is_empty() {
+            return Err("任务名称不能为空".into());
+        }
+        let estimated = self.estimated.max(1);
+        let due_at = if self.has_due {
+            let dt = chrono::NaiveDate::from_ymd_opt(self.y, self.m, self.d)
+                .and_then(|d| d.and_hms_opt(self.hh.min(23), self.mm.min(59), 0))
+                .ok_or_else(|| "截止日期或时间不合法".to_string())?;
+            Some(to_ts(dt))
+        } else {
+            None
+        };
+        Ok((
+            title.to_string(),
+            self.description.trim().to_string(),
+            self.priority,
+            estimated,
+            due_at,
+        ))
     }
 }
 
@@ -179,12 +255,14 @@ enum TrayAct {
 }
 
 /// 需要二次确认的破坏性操作。
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 enum Confirm {
     ClearStats,
     Quit,
     /// 安排定时关机/重启
     Power,
+    /// 删除任务（带任务名与 id）
+    DeleteTask(String, String),
 }
 
 pub struct App {
@@ -231,13 +309,23 @@ pub struct App {
     boot_pending: bool,
     /// 开机自启开关（真相源是 HKCU Run 注册表，不写进 data.json）
     autostart: bool,
+    /// 数据加载报告提示（迁移/损坏/版本超前），首帧显示一次
+    boot_notice: Option<String>,
+    boot_notice_shown: bool,
+    /// 任务页：新建表单与关键词搜索
+    task_form: TaskForm,
+    task_query: String,
 }
 
 impl App {
-    pub fn new(core: Arc<Core>) -> Self {
+    pub fn new(core: Arc<Core>, boot_notice: Option<String>) -> Self {
         let (pal, form) = {
             let st = core.lock();
-            let p = if st.settings.dark { theme::dark() } else { theme::light() };
+            let p = if st.settings.dark {
+                theme::dark()
+            } else {
+                theme::light()
+            };
             (p, Form::blank(&st.settings, now()))
         };
         let mut form = form;
@@ -247,6 +335,8 @@ impl App {
         if dbg_form {
             form.open = true;
         }
+        // 调试钩子：跳到任务页并打开新建任务表单（核对 P0 任务 UI）
+        let dbg_task = std::env::var("POMODORO_DEBUG_TASK").is_ok();
         // 调试钩子（仅截图核对用，正常运行各分支均不命中）
         let dbg_page = std::env::var("POMODORO_DEBUG_PAGE")
             .ok()
@@ -320,9 +410,10 @@ impl App {
             Some("quit") => Some(TrayAct::Quit),
             _ => None,
         };
+        let page = if dbg_task { 2 } else { dbg_page };
         Self {
             core,
-            page: dbg_page,
+            page,
             pal,
             form,
             tray: tray::init(),
@@ -348,6 +439,14 @@ impl App {
             pending_power: dbg_pending,
             boot_pending: core::launched_at_boot(),
             autostart: core::autostart_status().0,
+            boot_notice,
+            boot_notice_shown: false,
+            task_form: {
+                let mut f = TaskForm::blank();
+                f.open = dbg_task;
+                f
+            },
+            task_query: String::new(),
             power_kind: PowerKind::Shutdown,
             power_time: {
                 let dt = now() + chrono::Duration::hours(1);
@@ -497,7 +596,11 @@ impl App {
         }
         // 更新托盘菜单文案
         let running = self.core.lock().pomo.running;
-        let want = if running { "暂停专注" } else { "开始专注" };
+        let want = if running {
+            "暂停专注"
+        } else {
+            "开始专注"
+        };
         if let Some(t) = &self.tray {
             if t.toggle.text() != want {
                 t.toggle.set_text(want);
@@ -615,7 +718,9 @@ impl App {
             *g = core::window_rect(MAIN_TITLE);
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1.0, 1.0)));
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-30000.0, -30000.0)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+            -30000.0, -30000.0,
+        )));
         self.tray_mode = true;
     }
 
@@ -762,6 +867,35 @@ impl App {
                     let _ = std::process::Command::new("explorer").arg(dir).spawn();
                 }
             }
+            // V2.0 P0 任务管理
+            Act::NewTask => {
+                self.task_form = TaskForm::blank();
+            }
+            Act::CancelTask => {
+                self.task_form.open = false;
+            }
+            Act::SaveTask => match self.task_form.build() {
+                Ok((title, desc, priority, estimated, due_at)) => {
+                    let mut st = self.core.lock();
+                    st.add_task(&title, &desc, priority, estimated, due_at);
+                    st.toast(format!("已添加任务「{}」", title));
+                    drop(st);
+                    self.task_form.open = false;
+                }
+                Err(e) => self.task_form.err = e,
+            },
+            Act::DeleteTask(id) => {
+                let mut st = self.core.lock();
+                if st.delete_task(&id) {
+                    st.toast("任务已删除");
+                }
+            }
+            Act::SetTaskStatus(id, status) => {
+                let mut st = self.core.lock();
+                if st.set_task_status(&id, status) {
+                    st.toast(format!("任务状态已改为「{}」", status.label()));
+                }
+            }
             Act::PickSound => {}
         }
     }
@@ -896,9 +1030,7 @@ impl eframe::App for App {
             let key = ((sz.x.round() as u64) << 32) | (sz.y.round() as u64 & 0xffff_ffff);
             if MAIN_RGN.load(Ordering::Relaxed) != key {
                 let dpi_r = (12.0 * ctx.pixels_per_point()).round() as i32;
-                if core::round_window_region(MAIN_TITLE, dpi_r)
-                    || core::round_corners(MAIN_TITLE)
-                {
+                if core::round_window_region(MAIN_TITLE, dpi_r) || core::round_corners(MAIN_TITLE) {
                     MAIN_RGN.store(key, Ordering::Relaxed);
                 }
             }
@@ -928,7 +1060,9 @@ impl eframe::App for App {
         }
 
         let p = self.pal;
-        let bar = Frame::none().fill(p.bg).inner_margin(egui::Margin::symmetric(14.0, 0.0));
+        let bar = Frame::none()
+            .fill(p.bg)
+            .inner_margin(egui::Margin::symmetric(14.0, 0.0));
         egui::TopBottomPanel::top("titlebar")
             .exact_height(48.0)
             .frame(bar)
@@ -951,7 +1085,8 @@ impl eframe::App for App {
             .show(ctx, |ui| match self.page {
                 0 => self.page_timer(ui),
                 1 => self.page_reminders(ui),
-                2 => self.page_stats(ui),
+                2 => self.page_tasks(ui),
+                3 => self.page_stats(ui),
                 _ => self.page_settings(ui),
             });
 
@@ -961,7 +1096,7 @@ impl eframe::App for App {
             self.weather_popup(ctx);
         }
 
-        if self.form.open {
+        if self.form.open || self.task_form.open {
             let veil = if p.dark {
                 Color32::from_rgba_unmultiplied(0, 0, 0, 110)
             } else {
@@ -974,7 +1109,19 @@ impl eframe::App for App {
             ))
             .rect_filled(sr, Rounding::ZERO, veil);
         }
-        self.sheet(ctx);
+        // 数据加载报告：首个可见帧提示一次（迁移/损坏/版本超前）
+        if !self.boot_notice_shown {
+            if let Some(msg) = self.boot_notice.take() {
+                self.core.lock().toast(msg);
+                self.boot_notice_shown = true;
+            }
+        }
+        // 提醒表单与任务表单互斥：同一时刻只开一个
+        if self.task_form.open {
+            self.task_form_sheet(ctx);
+        } else {
+            self.sheet(ctx);
+        }
         self.toast(ctx);
         self.confirm_layer(ctx);
         self.resize_edges(ctx);
@@ -990,141 +1137,155 @@ impl eframe::App for App {
 // ============================ 组件 ============================
 
 impl App {
-fn title_bar(&mut self, ui: &mut egui::Ui) {
-    let p = self.pal;
-    ui.horizontal_centered(|ui| {
-        ui.add_space(2.0);
-        let (dot, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
-        ui.painter().circle_filled(dot.center(), 8.0, p.accent);
-        ui.painter().circle_filled(
-            egui::pos2(dot.center().x - 2.0, dot.center().y - 2.5),
-            3.2,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 130),
-        );
-        ui.add_space(6.0);
-        ui.label(RichText::new("番茄时钟").size(15.0).color(p.text).strong());
-        ui.add_space(10.0);
-        ui.label(RichText::new(date_text()).size(12.0).color(p.faint));
-        let lunar = lunar::label(now().date());
-        if !lunar.is_empty() {
-            ui.add_space(8.0);
-            ui.label(RichText::new(lunar).size(11.5).color(p.faint));
-        }
-
-        // 当日天气：右对齐排在窗口按钮左侧，中间留白仍可拖动窗口
-        let v = weather_view(&self.core);
-        let lay = weather_measure(ui, &v);
-        let free = (ui.available_width() - 96.0 - lay.w - 10.0).max(12.0);
-        let (drag, resp) = ui.allocate_exact_size(egui::vec2(free, 30.0), Sense::click_and_drag());
-        if resp.drag_started() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
-        let _ = drag;
-
-        let wresp = weather_paint(ui, &p, &v, &lay, self.weather_pop);
-        self.weather_anchor = Some(wresp.rect);
-        if wresp.clicked() {
-            self.weather_pop = !self.weather_pop;
-        }
-        ui.add_space(12.0);
-
-        let (mr, mresp) = ui.allocate_exact_size(egui::vec2(34.0, 28.0), Sense::click());
-        if mresp.hovered() {
-            ui.painter().rect_filled(mr, Rounding::same(8.0f32), p.inset);
-        }
-        let mc = mr.center();
-        ui.painter().line_segment(
-            [egui::pos2(mc.x - 5.0, mc.y), egui::pos2(mc.x + 5.0, mc.y)],
-            Stroke::new(1.4f32, p.sub),
-        );
-        if mresp.clicked() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-        }
-
-        let (cr, cresp) = ui.allocate_exact_size(egui::vec2(34.0, 28.0), Sense::click());
-        if cresp.hovered() {
-            ui.painter().rect_filled(cr, Rounding::same(8.0f32), p.accent_soft);
-        }
-        let cc = cr.center();
-        let xc = if cresp.hovered() { p.accent } else { p.sub };
-        ui.painter().line_segment(
-            [egui::pos2(cc.x - 4.5, cc.y - 4.5), egui::pos2(cc.x + 4.5, cc.y + 4.5)],
-            Stroke::new(1.4f32, xc),
-        );
-        ui.painter().line_segment(
-            [egui::pos2(cc.x + 4.5, cc.y - 4.5), egui::pos2(cc.x - 4.5, cc.y + 4.5)],
-            Stroke::new(1.4f32, xc),
-        );
-        if cresp.clicked() {
-            let to_tray = self.core.lock().settings.close_to_tray;
-            if to_tray {
-                self.hide_to_tray(ui.ctx());
-            } else {
-                self.core.quit.store(true, std::sync::atomic::Ordering::Relaxed);
-                self.core.save_now();
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-    });
-}
-
-fn rail(&mut self, ui: &mut egui::Ui) {
-    let p = self.pal;
-    ui.vertical_centered(|ui| {
-        ui.add_space(2.0);
-        for (i, name) in PAGES.iter().enumerate() {
-            let active = self.page == i;
-            let size = egui::vec2(70.0, 52.0);
-            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-            if active {
-                ui.painter().rect_filled(rect, Rounding::same(12.0f32), p.accent_soft);
-            } else if resp.hovered() {
-                ui.painter().rect_filled(rect, Rounding::same(12.0f32), p.inset);
-            }
-            let color = if active { p.accent } else { p.sub };
-            ui.painter().text(
-                egui::pos2(rect.center().x, rect.center().y - 5.0),
-                Align2::CENTER_CENTER,
-                *name,
-                FontId::proportional(13.5),
-                color,
-            );
-            let dot_color = if active { p.accent } else { p.track };
+    fn title_bar(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        ui.horizontal_centered(|ui| {
+            ui.add_space(2.0);
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 8.0, p.accent);
             ui.painter().circle_filled(
-                egui::pos2(rect.center().x, rect.center().y + 12.0),
-                2.4,
-                dot_color,
+                egui::pos2(dot.center().x - 2.0, dot.center().y - 2.5),
+                3.2,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 130),
             );
-            if resp.clicked() {
-                self.page = i;
+            ui.add_space(6.0);
+            ui.label(RichText::new("番茄时钟").size(15.0).color(p.text).strong());
+            ui.add_space(10.0);
+            ui.label(RichText::new(date_text()).size(12.0).color(p.faint));
+            let lunar = lunar::label(now().date());
+            if !lunar.is_empty() {
+                ui.add_space(8.0);
+                ui.label(RichText::new(lunar).size(11.5).color(p.faint));
             }
-            ui.add_space(4.0);
-        }
-    });
 
-    // 底部：今日专注数
-    let p = self.pal;
-    let count = self.core.lock().today_focus_count();
-    let rect = ui.available_rect_before_wrap();
-    if rect.height() > 70.0 {
-        let y = rect.bottom() - 58.0;
-        let center = egui::pos2(rect.center().x, y);
-        ui.painter().text(
-            center,
-            Align2::CENTER_CENTER,
-            format!("{}", count),
-            FontId::proportional(22.0),
-            p.accent,
-        );
-        ui.painter().text(
-            egui::pos2(center.x, y + 21.0),
-            Align2::CENTER_CENTER,
-            "今日轮数".to_string(),
-            FontId::proportional(11.0),
-            p.faint,
-        );
+            // 当日天气：右对齐排在窗口按钮左侧，中间留白仍可拖动窗口
+            let v = weather_view(&self.core);
+            let lay = weather_measure(ui, &v);
+            let free = (ui.available_width() - 96.0 - lay.w - 10.0).max(12.0);
+            let (drag, resp) =
+                ui.allocate_exact_size(egui::vec2(free, 30.0), Sense::click_and_drag());
+            if resp.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            let _ = drag;
+
+            let wresp = weather_paint(ui, &p, &v, &lay, self.weather_pop);
+            self.weather_anchor = Some(wresp.rect);
+            if wresp.clicked() {
+                self.weather_pop = !self.weather_pop;
+            }
+            ui.add_space(12.0);
+
+            let (mr, mresp) = ui.allocate_exact_size(egui::vec2(34.0, 28.0), Sense::click());
+            if mresp.hovered() {
+                ui.painter()
+                    .rect_filled(mr, Rounding::same(8.0f32), p.inset);
+            }
+            let mc = mr.center();
+            ui.painter().line_segment(
+                [egui::pos2(mc.x - 5.0, mc.y), egui::pos2(mc.x + 5.0, mc.y)],
+                Stroke::new(1.4f32, p.sub),
+            );
+            if mresp.clicked() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+
+            let (cr, cresp) = ui.allocate_exact_size(egui::vec2(34.0, 28.0), Sense::click());
+            if cresp.hovered() {
+                ui.painter()
+                    .rect_filled(cr, Rounding::same(8.0f32), p.accent_soft);
+            }
+            let cc = cr.center();
+            let xc = if cresp.hovered() { p.accent } else { p.sub };
+            ui.painter().line_segment(
+                [
+                    egui::pos2(cc.x - 4.5, cc.y - 4.5),
+                    egui::pos2(cc.x + 4.5, cc.y + 4.5),
+                ],
+                Stroke::new(1.4f32, xc),
+            );
+            ui.painter().line_segment(
+                [
+                    egui::pos2(cc.x + 4.5, cc.y - 4.5),
+                    egui::pos2(cc.x - 4.5, cc.y + 4.5),
+                ],
+                Stroke::new(1.4f32, xc),
+            );
+            if cresp.clicked() {
+                let to_tray = self.core.lock().settings.close_to_tray;
+                if to_tray {
+                    self.hide_to_tray(ui.ctx());
+                } else {
+                    self.core
+                        .quit
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    self.core.save_now();
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        });
     }
-}
+
+    fn rail(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        ui.vertical_centered(|ui| {
+            ui.add_space(2.0);
+            for (i, name) in PAGES.iter().enumerate() {
+                let active = self.page == i;
+                let size = egui::vec2(70.0, 52.0);
+                let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+                if active {
+                    ui.painter()
+                        .rect_filled(rect, Rounding::same(12.0f32), p.accent_soft);
+                } else if resp.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, Rounding::same(12.0f32), p.inset);
+                }
+                let color = if active { p.accent } else { p.sub };
+                ui.painter().text(
+                    egui::pos2(rect.center().x, rect.center().y - 5.0),
+                    Align2::CENTER_CENTER,
+                    *name,
+                    FontId::proportional(13.5),
+                    color,
+                );
+                let dot_color = if active { p.accent } else { p.track };
+                ui.painter().circle_filled(
+                    egui::pos2(rect.center().x, rect.center().y + 12.0),
+                    2.4,
+                    dot_color,
+                );
+                if resp.clicked() {
+                    self.page = i;
+                }
+                ui.add_space(4.0);
+            }
+        });
+
+        // 底部：今日专注数
+        let p = self.pal;
+        let count = self.core.lock().today_focus_count();
+        let rect = ui.available_rect_before_wrap();
+        if rect.height() > 70.0 {
+            let y = rect.bottom() - 58.0;
+            let center = egui::pos2(rect.center().x, y);
+            ui.painter().text(
+                center,
+                Align2::CENTER_CENTER,
+                format!("{}", count),
+                FontId::proportional(22.0),
+                p.accent,
+            );
+            ui.painter().text(
+                egui::pos2(center.x, y + 21.0),
+                Align2::CENTER_CENTER,
+                "今日轮数".to_string(),
+                FontId::proportional(11.0),
+                p.faint,
+            );
+        }
+    }
 }
 
 fn h2(ui: &mut egui::Ui, p: &Palette, text: &str) {
@@ -1132,10 +1293,7 @@ fn h2(ui: &mut egui::Ui, p: &Palette, text: &str) {
 }
 
 fn hr(ui: &mut egui::Ui, p: &Palette) {
-    let (r, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), 1.0),
-        Sense::hover(),
-    );
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(r, Rounding::ZERO, p.line);
 }
 
@@ -1156,11 +1314,9 @@ fn next_at(text: &str) -> Option<i64> {
 }
 
 fn chip(ui: &mut egui::Ui, _p: &Palette, text: &str, color: Color32, soft: Color32) -> Response {
-    let galley = ui.painter().layout_no_wrap(
-        text.to_string(),
-        FontId::proportional(12.0),
-        color,
-    );
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), FontId::proportional(12.0), color);
     let pad = egui::vec2(9.0, 4.0);
     let size = galley.size() + pad * 2.0;
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
@@ -1176,9 +1332,9 @@ struct BtnStyle {
 }
 
 fn button(ui: &mut egui::Ui, p: &Palette, label: &str, st: BtnStyle, w: f32) -> Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), FontId::proportional(13.5), st.text);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_string(), FontId::proportional(13.5), st.text);
     let h = 40.0;
     let width = w.max(galley.size().x + 34.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, h), Sense::click());
@@ -1190,16 +1346,14 @@ fn button(ui: &mut egui::Ui, p: &Palette, label: &str, st: BtnStyle, w: f32) -> 
             fill.gamma_multiply(0.95)
         };
     }
-    ui.painter().rect_filled(rect, Rounding::same(10.0f32), fill);
+    ui.painter()
+        .rect_filled(rect, Rounding::same(10.0f32), fill);
     if let Some(b) = st.border {
         ui.painter()
             .rect_stroke(rect, Rounding::same(10.0f32), Stroke::new(1.0f32, b));
     }
-    ui.painter().galley(
-        rect.center() - galley.size() * 0.5,
-        galley,
-        st.text,
-    );
+    ui.painter()
+        .galley(rect.center() - galley.size() * 0.5, galley, st.text);
     resp
 }
 
@@ -1234,7 +1388,8 @@ fn ghost(ui: &mut egui::Ui, p: &Palette, label: &str, w: f32) -> Response {
 fn toggle(ui: &mut egui::Ui, p: &Palette, on: &mut bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(42.0, 24.0), Sense::click());
     let track = if *on { p.accent } else { p.track };
-    ui.painter().rect_filled(rect, Rounding::same(12.0f32), track);
+    ui.painter()
+        .rect_filled(rect, Rounding::same(12.0f32), track);
     let knob_x = if *on {
         rect.right() - 12.0
     } else {
@@ -1249,15 +1404,7 @@ fn toggle(ui: &mut egui::Ui, p: &Palette, on: &mut bool) -> bool {
     false
 }
 
-fn arc(
-    painter: &egui::Painter,
-    center: Pos2,
-    r: f32,
-    w: f32,
-    from: f32,
-    to: f32,
-    color: Color32,
-) {
+fn arc(painter: &egui::Painter, center: Pos2, r: f32, w: f32, from: f32, to: f32, color: Color32) {
     if (to - from).abs() < 0.001 {
         return;
     }
@@ -1297,8 +1444,16 @@ impl App {
                 st.pomo.total_focus,
             )
         };
-        let theme_color = if phase == Phase::Focus { p.accent } else { p.green };
-        let theme_soft = if phase == Phase::Focus { p.accent_soft } else { p.green_soft };
+        let theme_color = if phase == Phase::Focus {
+            p.accent
+        } else {
+            p.green
+        };
+        let theme_soft = if phase == Phase::Focus {
+            p.accent_soft
+        } else {
+            p.green_soft
+        };
 
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
@@ -1315,9 +1470,13 @@ impl App {
                             ui.label(RichText::new(phase.sub()).size(12.5).color(p.sub));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
-                                    RichText::new(format!("第 {} 轮 / 已完成 {}", cycle_done + 1, total_focus))
-                                        .size(11.5)
-                                        .color(p.faint),
+                                    RichText::new(format!(
+                                        "第 {} 轮 / 已完成 {}",
+                                        cycle_done + 1,
+                                        total_focus
+                                    ))
+                                    .size(11.5)
+                                    .color(p.faint),
                                 );
                             });
                         });
@@ -1333,23 +1492,22 @@ impl App {
                         );
                         let center = egui::pos2(full.center().x, full.center().y);
                         let radius = side * 0.5 - 20.0;
-                        ui.painter()
-                            .circle_filled(center, radius + 2.0, p.inset);
+                        ui.painter().circle_filled(center, radius + 2.0, p.inset);
+                        arc(ui.painter(), center, radius, 16.0, 0.0, 1.0, p.track);
+                        let prog = if total > 0 {
+                            1.0 - (remaining as f32 / total as f32)
+                        } else {
+                            0.0
+                        };
                         arc(
                             ui.painter(),
                             center,
                             radius,
                             16.0,
                             0.0,
-                            1.0,
-                            p.track,
+                            prog.clamp(0.0, 1.0),
+                            theme_color,
                         );
-                        let prog = if total > 0 {
-                            1.0 - (remaining as f32 / total as f32)
-                        } else {
-                            0.0
-                        };
-                        arc(ui.painter(), center, radius, 16.0, 0.0, prog.clamp(0.0, 1.0), theme_color);
 
                         ui.painter().text(
                             egui::pos2(center.x, center.y - 6.0),
@@ -1490,7 +1648,9 @@ impl App {
                         };
                         if items.is_empty() {
                             ui.label(
-                                RichText::new("暂无启用的提醒，点击左侧「提醒」新建").size(12.0).color(p.faint),
+                                RichText::new("暂无启用的提醒，点击左侧「提醒」新建")
+                                    .size(12.0)
+                                    .color(p.faint),
                             );
                         }
                         for (title, next, _) in items.drain(..) {
@@ -1517,10 +1677,8 @@ impl App {
                             "托盘菜单可显示窗口 / 开始暂停 / 退出",
                         ] {
                             ui.horizontal(|ui| {
-                                let (d, _) = ui.allocate_exact_size(
-                                    egui::vec2(5.0, 5.0),
-                                    Sense::hover(),
-                                );
+                                let (d, _) =
+                                    ui.allocate_exact_size(egui::vec2(5.0, 5.0), Sense::hover());
                                 ui.painter().circle_filled(d.center(), 2.4, p.track);
                                 ui.add_space(2.0);
                                 ui.label(RichText::new(t).size(11.5).color(p.sub));
@@ -1533,6 +1691,225 @@ impl App {
     }
 
     // ============================ 页面：提醒 ============================
+
+    /// V2.0 任务页（P0：列表 + 搜索 + 状态切换 + 删除确认 + 新建；编辑/筛选留待下迭代）
+    fn page_tasks(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        ui.horizontal(|ui| {
+            h2(ui, &p, "任务");
+            ui.add_space(6.0);
+            let n = self.core.lock().tasks.len();
+            chip(ui, &p, &format!("{} 条", n), p.sub, p.inset);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if !self.task_form.open && primary(ui, &p, "＋ 新建任务", 116.0).clicked() {
+                    self.act(Act::NewTask);
+                }
+            });
+        });
+        ui.add_space(8.0);
+
+        // 关键词搜索
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("搜索").size(12.0).color(p.sub));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.task_query)
+                    .hint_text("按任务名称筛选…")
+                    .desired_width(220.0),
+            );
+        });
+        ui.add_space(8.0);
+
+        // 数据快照（含名称/优先级/状态/预计/完成番茄/截止）
+        let query = self.task_query.trim().to_lowercase();
+        let mut list: Vec<(
+            String,
+            String,
+            String,
+            String,
+            u32,
+            u32,
+            Option<i64>,
+            TaskStatus,
+            TaskPriority,
+        )> = {
+            let st = self.core.lock();
+            st.tasks
+                .iter()
+                .map(|t| {
+                    let done = st
+                        .sessions
+                        .iter()
+                        .filter(|s| s.title.contains(&t.title))
+                        .count() as u32;
+                    (
+                        t.id.clone(),
+                        t.title.clone(),
+                        t.description.clone(),
+                        t.priority.label().to_string(),
+                        t.estimated_pomodoros,
+                        done,
+                        t.due_at,
+                        t.status,
+                        t.priority,
+                    )
+                })
+                .collect()
+        };
+        list.retain(|(_, title, desc, _, _, _, _, _, _)| {
+            query.is_empty()
+                || title.to_lowercase().contains(&query)
+                || desc.to_lowercase().contains(&query)
+        });
+        // 按优先级、状态（未完成在前）、截止时间排序
+        list.sort_by(|a, b| {
+            let sa = match a.7 {
+                TaskStatus::InProgress => 0,
+                TaskStatus::Pending => 1,
+                TaskStatus::Completed => 2,
+                TaskStatus::Archived => 3,
+            };
+            let sb = match b.7 {
+                TaskStatus::InProgress => 0,
+                TaskStatus::Pending => 1,
+                TaskStatus::Completed => 2,
+                TaskStatus::Archived => 3,
+            };
+            (sa, a.8.rank(), a.6.unwrap_or(i64::MAX)).cmp(&(
+                sb,
+                b.8.rank(),
+                b.6.unwrap_or(i64::MAX),
+            ))
+        });
+
+        let mut acts: Vec<Act> = Vec::new();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if list.is_empty() {
+                    theme::card_frame(&p).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add_space(34.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new(if query.is_empty() {
+                                    "还没有任务"
+                                } else {
+                                    "没有匹配的任务"
+                                })
+                                .size(14.0)
+                                .color(p.sub),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("点击右上角「新建任务」开始规划")
+                                    .size(12.0)
+                                    .color(p.faint),
+                            );
+                        });
+                        ui.add_space(34.0);
+                    });
+                    return;
+                }
+                for (id, title, desc, prio_label, estimated, done, due_at, status, priority) in
+                    &list
+                {
+                    theme::card_frame(&p).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            // 优先级色点
+                            let dot = match priority {
+                                TaskPriority::High => p.accent,
+                                TaskPriority::Medium => p.amber,
+                                TaskPriority::Low => p.green,
+                            };
+                            ui.painter().circle_filled(
+                                egui::pos2(ui.cursor().min.x + 5.0, ui.cursor().min.y + 10.0),
+                                4.0,
+                                dot,
+                            );
+                            ui.add_space(12.0);
+                            ui.vertical(|ui| {
+                                let name_color = if *status == TaskStatus::Completed {
+                                    p.faint
+                                } else {
+                                    p.text
+                                };
+                                ui.label(RichText::new(title).size(13.5).color(name_color));
+                                if !desc.is_empty() {
+                                    ui.label(RichText::new(desc).size(11.5).color(p.sub));
+                                }
+                                ui.horizontal(|ui| {
+                                    chip(ui, &p, prio_label, dot, p.inset);
+                                    ui.add_space(4.0);
+                                    chip(ui, &p, status.label(), p.sub, p.inset);
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(format!("番茄 {}/{}", done, estimated))
+                                            .size(11.5)
+                                            .color(p.sub),
+                                    );
+                                    if let Some(due) = due_at {
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "截止 {}",
+                                                from_ts(*due).format("%m-%d %H:%M")
+                                            ))
+                                            .size(11.5)
+                                            .color(p.sub),
+                                        );
+                                    }
+                                });
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ghost(ui, &p, "删除", 48.0).clicked() {
+                                    acts.push(Act::DeleteTask(id.clone()));
+                                }
+                                // 状态快捷切换：点 chip 在 待办→进行中→已完成→归档 间轮转
+                                let next = match status {
+                                    TaskStatus::Pending => TaskStatus::InProgress,
+                                    TaskStatus::InProgress => TaskStatus::Completed,
+                                    TaskStatus::Completed => TaskStatus::Archived,
+                                    TaskStatus::Archived => TaskStatus::Pending,
+                                };
+                                if button(
+                                    ui,
+                                    &p,
+                                    status.label(),
+                                    BtnStyle {
+                                        fill: p.inset,
+                                        text: p.sub,
+                                        border: Some(p.line),
+                                    },
+                                    68.0,
+                                )
+                                .clicked()
+                                {
+                                    acts.push(Act::SetTaskStatus(id.clone(), next));
+                                }
+                            });
+                        });
+                    });
+                    ui.add_space(6.0);
+                }
+            });
+        for a in acts {
+            match &a {
+                Act::DeleteTask(id) => {
+                    let name = self
+                        .core
+                        .lock()
+                        .tasks
+                        .iter()
+                        .find(|t| &t.id == id)
+                        .map(|t| t.title.clone())
+                        .unwrap_or_default();
+                    self.confirm = Some(Confirm::DeleteTask(id.clone(), name));
+                }
+                _ => self.act(a),
+            }
+        }
+    }
 
     fn page_reminders(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
@@ -1583,9 +1960,11 @@ impl App {
                             ui.label(RichText::new("还没有提醒").size(14.0).color(p.sub));
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new("支持仅一次 / 每天 / 工作日 / 每周 / 每月 / 每 N 分钟")
-                                    .size(12.0)
-                                    .color(p.faint),
+                                RichText::new(
+                                    "支持仅一次 / 每天 / 工作日 / 每周 / 每月 / 每 N 分钟",
+                                )
+                                .size(12.0)
+                                .color(p.faint),
                             );
                         });
                         ui.add_space(34.0);
@@ -1696,11 +2075,21 @@ impl App {
                 .iter()
                 .rev()
                 .take(6)
-                .map(|s| (from_ts(s.ts).format("%m-%d %H:%M").to_string(), s.title.clone(), s.secs))
+                .map(|s| {
+                    (
+                        from_ts(s.ts).format("%m-%d %H:%M").to_string(),
+                        s.title.clone(),
+                        s.secs,
+                    )
+                })
                 .collect();
-            (st.today_focus_count(), st.today_focus_minutes(), week, st.sessions.len(), {
-                recent.drain(..).collect::<Vec<_>>()
-            })
+            (
+                st.today_focus_count(),
+                st.today_focus_minutes(),
+                week,
+                st.sessions.len(),
+                { recent.drain(..).collect::<Vec<_>>() },
+            )
         };
         ui.horizontal(|ui| {
             h2(ui, &p, "统计");
@@ -1787,7 +2176,11 @@ impl App {
                             ui.painter().rect_filled(
                                 bar,
                                 Rounding::same(7.0f32),
-                                if is_today { p.accent } else { p.accent.gamma_multiply(0.42) },
+                                if is_today {
+                                    p.accent
+                                } else {
+                                    p.accent.gamma_multiply(0.42)
+                                },
                             );
                             if *val > 0 {
                                 ui.painter().text(
@@ -1835,24 +2228,27 @@ impl App {
                             .max_height(list_h)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                        for (t, title, secs) in &recent {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(title).size(12.5).color(p.text));
-                                    ui.label(RichText::new(t).size(10.5).color(p.faint));
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(
-                                        RichText::new(format!("{} 分", secs / 60))
-                                            .size(11.5)
-                                            .color(p.sub),
-                                    );
-                                });
-                            });
-                            ui.add_space(6.0);
-                            hr(ui, &p);
-                            ui.add_space(6.0);
-                        }
+                                for (t, title, secs) in &recent {
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(title).size(12.5).color(p.text));
+                                            ui.label(RichText::new(t).size(10.5).color(p.faint));
+                                        });
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(format!("{} 分", secs / 60))
+                                                        .size(11.5)
+                                                        .color(p.sub),
+                                                );
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(6.0);
+                                    hr(ui, &p);
+                                    ui.add_space(6.0);
+                                }
                             });
                     });
                 },
@@ -1903,7 +2299,11 @@ impl App {
                                 ui.set_width(col_w - 32.0);
                                 h2(ui, &p, "番茄参数");
                                 ui.add_space(4.0);
-                                ui.label(RichText::new("修改后从下一段计时开始生效").size(11.5).color(p.faint));
+                                ui.label(
+                                    RichText::new("修改后从下一段计时开始生效")
+                                        .size(11.5)
+                                        .color(p.faint),
+                                );
                                 ui.add_space(10.0);
                                 num_row(ui, &p, "专注时长", &mut s.focus_min, 1, 120, "分钟");
                                 num_row(ui, &p, "短休息", &mut s.short_break_min, 1, 60, "分钟");
@@ -1926,7 +2326,15 @@ impl App {
                                 bool_row(ui, &p, "开启提示音", &mut s.sound_enabled);
                                 num_row(ui, &p, "提示音重复", &mut s.repeat_times, 1, 5, "遍");
                                 num_row(ui, &p, "错过补弹时限", &mut s.grace_min, 0, 240, "分钟");
-                                num_row(ui, &p, "默认稍后提醒", &mut s.default_snooze, 1, 60, "分钟");
+                                num_row(
+                                    ui,
+                                    &p,
+                                    "默认稍后提醒",
+                                    &mut s.default_snooze,
+                                    1,
+                                    60,
+                                    "分钟",
+                                );
                                 ui.add_space(6.0);
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new("提示音文件").size(12.5).color(p.sub));
@@ -1949,10 +2357,7 @@ impl App {
                                             } else {
                                                 std::path::PathBuf::from(s.sound_path.trim())
                                             };
-                                            core::play_sound(
-                                                path.to_string_lossy().to_string(),
-                                                1,
-                                            );
+                                            core::play_sound(path.to_string_lossy().to_string(), 1);
                                         }
                                     });
                                 });
@@ -1989,7 +2394,9 @@ impl App {
                                             });
                                         }
                                         Err(e) => {
-                                            self.core.lock().toast(format!("设置开机自启失败：{e}"));
+                                            self.core
+                                                .lock()
+                                                .toast(format!("设置开机自启失败：{e}"));
                                         }
                                     }
                                 }
@@ -2004,9 +2411,11 @@ impl App {
                                 );
                                 ui.add_space(6.0);
                                 ui.label(
-                                    RichText::new("收起后提醒照常弹出；从托盘菜单「显示主窗口」可恢复")
-                                        .size(11.5)
-                                        .color(p.faint),
+                                    RichText::new(
+                                        "收起后提醒照常弹出；从托盘菜单「显示主窗口」可恢复",
+                                    )
+                                    .size(11.5)
+                                    .color(p.faint),
                                 );
                             });
                             theme::card_frame(&p).show(ui, |ui| {
@@ -2047,9 +2456,7 @@ impl App {
                                     } else {
                                         format!("还剩 {} 秒", ss)
                                     };
-                                    ui.label(
-                                        RichText::new(left_text).size(11.5).color(p.amber),
-                                    );
+                                    ui.label(RichText::new(left_text).size(11.5).color(p.amber));
                                     ui.add_space(10.0);
                                     if button(
                                         ui,
@@ -2192,11 +2599,8 @@ impl App {
                                 }
                                 ui.add_space(6.0);
                                 let (cur, werr, wload) = {
-                                    let sl = self
-                                        .core
-                                        .weather
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner());
+                                    let sl =
+                                        self.core.weather.lock().unwrap_or_else(|e| e.into_inner());
                                     (
                                         sl.data.as_ref().map(|w| w.coord.full.clone()),
                                         sl.error.clone(),
@@ -2238,12 +2642,9 @@ impl App {
                                     (st.reminders.len(), st.sessions.len())
                                 };
                                 ui.label(
-                                    RichText::new(format!(
-                                        "提醒 {} 条 · 专注记录 {} 条",
-                                        rc, sc
-                                    ))
-                                    .size(12.0)
-                                    .color(p.sub),
+                                    RichText::new(format!("提醒 {} 条 · 专注记录 {} 条", rc, sc))
+                                        .size(12.0)
+                                        .color(p.sub),
                                 );
                                 ui.label(
                                     RichText::new("数据以 JSON 保存在 %APPDATA%\\PomodoroDesktop")
@@ -2328,7 +2729,8 @@ impl App {
                             let (rect, resp) =
                                 ui.allocate_exact_size(egui::vec2(20.0, 18.0), Sense::click());
                             if resp.hovered() {
-                                ui.painter().rect_filled(rect, Rounding::same(6.0f32), p.inset);
+                                ui.painter()
+                                    .rect_filled(rect, Rounding::same(6.0f32), p.inset);
                             }
                             let c = rect.center();
                             let col = if resp.hovered() { p.accent } else { p.faint };
@@ -2354,8 +2756,7 @@ impl App {
 
                     // 主体：图标 + 温度 + 描述
                     ui.horizontal(|ui| {
-                        let (r, _) =
-                            ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::hover());
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::hover());
                         draw_weather_icon(ui.painter(), r.shrink(5.0), v.kind, &p, v.ok);
                         if !v.temp.is_empty() {
                             ui.label(RichText::new(&v.temp).size(26.0).color(p.text).strong());
@@ -2412,7 +2813,11 @@ impl App {
                         if button(
                             ui,
                             &p,
-                            if v.loading { "刷新中…" } else { "立即刷新" },
+                            if v.loading {
+                                "刷新中…"
+                            } else {
+                                "立即刷新"
+                            },
                             BtnStyle {
                                 fill: p.inset,
                                 text: p.sub,
@@ -2425,11 +2830,7 @@ impl App {
                             do_refresh = true;
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new("数据源 Open-Meteo")
-                                    .size(10.0)
-                                    .color(p.faint),
-                            );
+                            ui.label(RichText::new("数据源 Open-Meteo").size(10.0).color(p.faint));
                         });
                     });
                 });
@@ -2454,6 +2855,174 @@ impl App {
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if pressed_outside || esc {
             self.weather_pop = false;
+        }
+    }
+
+    // ============================ 抽屉：新建任务 ============================
+
+    fn task_form_sheet(&mut self, ctx: &egui::Context) {
+        let p = self.pal;
+        let mut close = false;
+        let mut do_save = false;
+
+        egui::Area::new("task-sheet-area".into())
+            .anchor(Align2::RIGHT_TOP, [-14.0, 56.0])
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let frame = Frame::none()
+                    .fill(p.card)
+                    .rounding(Rounding::same(14.0f32))
+                    .stroke(Stroke::new(1.0f32, p.line))
+                    .shadow(egui::epaint::Shadow {
+                        offset: egui::vec2(0.0, 10.0),
+                        blur: 28.0,
+                        spread: 0.0,
+                        color: p.shadow,
+                    })
+                    .inner_margin(18.0);
+                frame.show(ui, |ui| {
+                    ui.set_width(396.0);
+                    ui.horizontal(|ui| {
+                        h2(ui, &p, "新建任务");
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let (rect, resp) =
+                                ui.allocate_exact_size(egui::vec2(28.0, 26.0), Sense::click());
+                            let c = rect.center();
+                            let col = if resp.hovered() { p.accent } else { p.sub };
+                            for (a, b) in [
+                                (
+                                    egui::pos2(c.x - 4.0, c.y - 4.0),
+                                    egui::pos2(c.x + 4.0, c.y + 4.0),
+                                ),
+                                (
+                                    egui::pos2(c.x + 4.0, c.y - 4.0),
+                                    egui::pos2(c.x - 4.0, c.y + 4.0),
+                                ),
+                            ] {
+                                ui.painter().line_segment([a, b], Stroke::new(1.3f32, col));
+                            }
+                            if resp.clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+                    hr(ui, &p);
+                    ui.add_space(10.0);
+
+                    let scroll_h = (ctx.screen_rect().height() - 200.0).max(260.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(scroll_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            field_label(ui, &p, "任务名称（必填）");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.task_form.title)
+                                    .hint_text("例如：完成项目方案初稿")
+                                    .desired_width(ui.available_width()),
+                            );
+                            ui.add_space(10.0);
+
+                            field_label(ui, &p, "任务描述");
+                            ui.add(
+                                egui::TextEdit::multiline(&mut self.task_form.description)
+                                    .hint_text("补充说明（可选）")
+                                    .desired_rows(3)
+                                    .desired_width(ui.available_width()),
+                            );
+                            ui.add_space(10.0);
+
+                            field_label(ui, &p, "优先级");
+                            ui.horizontal(|ui| {
+                                for prio in
+                                    [TaskPriority::Low, TaskPriority::Medium, TaskPriority::High]
+                                {
+                                    let selected = self.task_form.priority == prio;
+                                    let dot = match prio {
+                                        TaskPriority::High => p.accent,
+                                        TaskPriority::Medium => p.amber,
+                                        TaskPriority::Low => p.green,
+                                    };
+                                    if button(
+                                        ui,
+                                        &p,
+                                        prio.label(),
+                                        BtnStyle {
+                                            fill: if selected { dot } else { p.inset },
+                                            text: if selected { p.card } else { p.sub },
+                                            border: None,
+                                        },
+                                        52.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.task_form.priority = prio;
+                                    }
+                                }
+                            });
+                            ui.add_space(10.0);
+
+                            field_label(ui, &p, "预计番茄数");
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut self.task_form.estimated)
+                                        .range(1..=100),
+                                );
+                                ui.label(RichText::new("个").size(12.5).color(p.sub));
+                            });
+                            ui.add_space(10.0);
+
+                            field_label(ui, &p, "截止日期（可选）");
+                            if bool_row(ui, &p, "设置截止时间", &mut self.task_form.has_due) {
+                                // 勾选项被切换时无需额外动作
+                            }
+                            if self.task_form.has_due {
+                                date_select(
+                                    ui,
+                                    &p,
+                                    &mut self.task_form.y,
+                                    &mut self.task_form.m,
+                                    &mut self.task_form.d,
+                                );
+                                ui.add_space(4.0);
+                                time_select(ui, &p, &mut self.task_form.hh, &mut self.task_form.mm);
+                            }
+                            ui.add_space(10.0);
+
+                            if !self.task_form.err.is_empty() {
+                                ui.label(
+                                    RichText::new(&self.task_form.err)
+                                        .size(12.0)
+                                        .color(p.accent),
+                                );
+                            }
+                        });
+
+                    ui.add_space(12.0);
+                    hr(ui, &p);
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ghost(ui, &p, "取消", 84.0).clicked() {
+                            close = true;
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if primary(ui, &p, "创建任务", 104.0).clicked() {
+                                do_save = true;
+                            }
+                        });
+                    });
+                });
+            });
+
+        // 点击遮罩或 Esc 取消
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+        if close {
+            self.task_form.open = false;
+        }
+        if do_save {
+            self.act(Act::SaveTask);
         }
     }
 
@@ -2488,19 +3057,30 @@ impl App {
                         h2(
                             ui,
                             &p,
-                            if self.form.edit.is_some() { "编辑提醒" } else { "新建提醒" },
+                            if self.form.edit.is_some() {
+                                "编辑提醒"
+                            } else {
+                                "新建提醒"
+                            },
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let (rect, resp) =
                                 ui.allocate_exact_size(egui::vec2(28.0, 26.0), Sense::click());
                             if resp.hovered() {
-                                ui.painter().rect_filled(rect, Rounding::same(8.0f32), p.inset);
+                                ui.painter()
+                                    .rect_filled(rect, Rounding::same(8.0f32), p.inset);
                             }
                             let c = rect.center();
                             let col = if resp.hovered() { p.accent } else { p.sub };
                             for (a, b) in [
-                                (egui::pos2(c.x - 4.0, c.y - 4.0), egui::pos2(c.x + 4.0, c.y + 4.0)),
-                                (egui::pos2(c.x + 4.0, c.y - 4.0), egui::pos2(c.x - 4.0, c.y + 4.0)),
+                                (
+                                    egui::pos2(c.x - 4.0, c.y - 4.0),
+                                    egui::pos2(c.x + 4.0, c.y + 4.0),
+                                ),
+                                (
+                                    egui::pos2(c.x + 4.0, c.y - 4.0),
+                                    egui::pos2(c.x - 4.0, c.y + 4.0),
+                                ),
                             ] {
                                 ui.painter().line_segment([a, b], Stroke::new(1.3f32, col));
                             }
@@ -2535,7 +3115,8 @@ impl App {
                             ui.add_space(8.0);
                             field_label(ui, &p, "提醒频率");
                             ui.horizontal_wrapped(|ui| {
-                                let names = ["仅一次", "每天", "工作日", "每周", "每月", "自定义间隔"];
+                                let names =
+                                    ["仅一次", "每天", "工作日", "每周", "每月", "自定义间隔"];
                                 for (i, n) in names.iter().enumerate() {
                                     let sel = self.form.kind == i;
                                     let (r, resp) = {
@@ -2632,7 +3213,11 @@ impl App {
                                             .range(1..=1440)
                                             .speed(1.0),
                                     );
-                                    ui.label(RichText::new("分钟一次，从下面的时间开始").size(12.5).color(p.sub));
+                                    ui.label(
+                                        RichText::new("分钟一次，从下面的时间开始")
+                                            .size(12.5)
+                                            .color(p.sub),
+                                    );
                                 });
                             }
 
@@ -2640,7 +3225,11 @@ impl App {
                             field_label(
                                 ui,
                                 &p,
-                                if self.form.kind == 0 { "日期" } else { "起始日期" },
+                                if self.form.kind == 0 {
+                                    "日期"
+                                } else {
+                                    "起始日期"
+                                },
                             );
                             date_select(
                                 ui,
@@ -2668,7 +3257,9 @@ impl App {
                                     egui::vec2(half, 36.0),
                                     Layout::left_to_right(Align::Center),
                                     |ui| {
-                                        ui.label(RichText::new("启用这条提醒").size(12.0).color(p.sub));
+                                        ui.label(
+                                            RichText::new("启用这条提醒").size(12.0).color(p.sub),
+                                        );
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
@@ -2682,7 +3273,9 @@ impl App {
                                     egui::vec2(half, 36.0),
                                     Layout::left_to_right(Align::Center),
                                     |ui| {
-                                        ui.label(RichText::new("播放提示音").size(12.0).color(p.sub));
+                                        ui.label(
+                                            RichText::new("播放提示音").size(12.0).color(p.sub),
+                                        );
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
@@ -2701,7 +3294,9 @@ impl App {
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
-                                                ui.label(RichText::new("遍").size(11.0).color(p.faint));
+                                                ui.label(
+                                                    RichText::new("遍").size(11.0).color(p.faint),
+                                                );
                                                 ui.add(
                                                     egui::DragValue::new(&mut self.form.repeat)
                                                         .range(1..=5),
@@ -2719,7 +3314,9 @@ impl App {
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
-                                                ui.label(RichText::new("分").size(11.0).color(p.faint));
+                                                ui.label(
+                                                    RichText::new("分").size(11.0).color(p.faint),
+                                                );
                                                 ui.add(
                                                     egui::DragValue::new(&mut self.form.snooze)
                                                         .range(1..=60),
@@ -2751,9 +3348,7 @@ impl App {
                                             .speed(1.0),
                                     );
                                     ui.label(
-                                        RichText::new("秒后自动关闭")
-                                            .size(11.5)
-                                            .color(p.faint),
+                                        RichText::new("秒后自动关闭").size(11.5).color(p.faint),
                                     );
                                 });
                             } else {
@@ -2766,9 +3361,7 @@ impl App {
 
                             if !self.form.err.is_empty() {
                                 ui.add_space(6.0);
-                                ui.label(
-                                    RichText::new(&self.form.err).size(12.0).color(p.accent),
-                                );
+                                ui.label(RichText::new(&self.form.err).size(12.0).color(p.accent));
                             }
                         });
 
@@ -2783,11 +3376,7 @@ impl App {
                             do_save = true;
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new("保存后立即生效")
-                                    .size(11.0)
-                                    .color(p.faint),
-                            );
+                            ui.label(RichText::new("保存后立即生效").size(11.0).color(p.faint));
                         });
                     });
                 });
@@ -2803,7 +3392,9 @@ impl App {
 
     /// 破坏性操作的二次确认：遮罩吞掉背景点击，点空白或 Esc 等于取消。
     fn confirm_layer(&mut self, ctx: &egui::Context) {
-        let Some(kind) = self.confirm else { return };
+        let Some(kind) = self.confirm.clone() else {
+            return;
+        };
         let p = self.pal;
         let sr = ctx.screen_rect();
         let veil = if p.dark {
@@ -2827,13 +3418,19 @@ impl App {
         let (title, lines, cta): (String, Vec<String>, String) = match kind {
             Confirm::ClearStats => (
                 "清空统计记录？".into(),
-                vec!["所有专注记录都会被删除，图表与累计数字归零。".into(), "此操作无法撤销。".into()],
+                vec![
+                    "所有专注记录都会被删除，图表与累计数字归零。".into(),
+                    "此操作无法撤销。".into(),
+                ],
                 "确认清空".into(),
             ),
             Confirm::Quit => {
                 let (running, pending) = {
                     let st = self.core.lock();
-                    (st.pomo.running, st.queue.len() + usize::from(st.current.is_some()))
+                    (
+                        st.pomo.running,
+                        st.queue.len() + usize::from(st.current.is_some()),
+                    )
                 };
                 let mut v = vec!["退出后不会再弹出任何提醒，需要重新打开应用才恢复。".to_string()];
                 if running {
@@ -2861,6 +3458,14 @@ impl App {
                     format!("确认{name}"),
                 )
             }
+            Confirm::DeleteTask(_, ref name) => (
+                "删除任务？".into(),
+                vec![
+                    format!("任务「{}」将被删除。", name),
+                    "历史专注记录与统计不受影响。此操作无法撤销。".into(),
+                ],
+                "确认删除".into(),
+            ),
         };
 
         egui::Area::new(egui::Id::new("confirm-card"))
@@ -2926,6 +3531,11 @@ impl App {
                             .store(true, std::sync::atomic::Ordering::Relaxed);
                         self.core.save_now();
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Confirm::DeleteTask(id, _) => {
+                        let mut st = self.core.lock();
+                        st.delete_task(&id);
+                        st.toast("任务已删除");
                     }
                     Confirm::Power => {
                         if let Some(t) = self.pending_power.take() {
@@ -3016,7 +3626,8 @@ fn stat_block(ui: &mut egui::Ui, p: &Palette, value: &str, label: &str, color: C
 fn upcoming_row(ui: &mut egui::Ui, p: &Palette, title: &str, next: &str, color: Color32) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), Sense::hover());
-        ui.painter().circle_filled(r.center(), 3.0, color.gamma_multiply(0.75));
+        ui.painter()
+            .circle_filled(r.center(), 3.0, color.gamma_multiply(0.75));
         ui.label(RichText::new(title).size(12.5).color(p.text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(RichText::new(next).size(11.5).color(p.sub));
@@ -3093,13 +3704,7 @@ fn picker_trigger(ui: &mut egui::Ui, p: &Palette, text: &str) -> egui::Response 
 }
 
 /// 日历里的一个小方格（日期数字）。
-fn cal_cell(
-    ui: &mut egui::Ui,
-    p: &Palette,
-    text: String,
-    selected: bool,
-    is_today: bool,
-) -> bool {
+fn cal_cell(ui: &mut egui::Ui, p: &Palette, text: String, selected: bool, is_today: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 27.0), Sense::click());
     let fill = if selected {
         p.accent
@@ -3170,7 +3775,11 @@ fn date_select(ui: &mut egui::Ui, p: &Palette, y: &mut i32, m: &mut u32, d: &mut
                     ui.memory_mut(|mem| mem.data.insert_temp(ym_id, (ny, nm)));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.label(RichText::new(format!("{} 年 {} 月", yy, mm)).size(13.0).color(p.text));
+                    ui.label(
+                        RichText::new(format!("{} 年 {} 月", yy, mm))
+                            .size(13.0)
+                            .color(p.text),
+                    );
                 });
                 if ui.button("›").clicked() {
                     let (ny, nm) = shift(1);
@@ -3191,9 +3800,7 @@ fn date_select(ui: &mut egui::Ui, p: &Palette, y: &mut i32, m: &mut u32, d: &mut
                         egui::vec2(30.0, 20.0),
                         Layout::centered_and_justified(egui::Direction::TopDown),
                         |ui| {
-                            ui.label(
-                                RichText::new(weekday_short(i)).size(11.0).color(p.faint),
-                            );
+                            ui.label(RichText::new(weekday_short(i)).size(11.0).color(p.faint));
                         },
                     );
                 }
@@ -3260,7 +3867,8 @@ fn time_select(ui: &mut egui::Ui, p: &Palette, hh: &mut u32, mm: &mut u32) {
                 .show(ui, |ui| {
                     for h in 0..24u32 {
                         let sel = h == *hh;
-                        let (rect, r) = ui.allocate_exact_size(egui::vec2(34.0, 24.0), Sense::click());
+                        let (rect, r) =
+                            ui.allocate_exact_size(egui::vec2(34.0, 24.0), Sense::click());
                         ui.painter().rect_filled(
                             rect,
                             Rounding::same(6.0),
@@ -3288,13 +3896,18 @@ fn time_select(ui: &mut egui::Ui, p: &Palette, hh: &mut u32, mm: &mut u32) {
                     }
                 });
             ui.add_space(4.0);
-            ui.label(RichText::new("分钟（点选或精调）").size(11.5).color(p.faint));
+            ui.label(
+                RichText::new("分钟（点选或精调）")
+                    .size(11.5)
+                    .color(p.faint),
+            );
             egui::Grid::new(popup_id.with("mgrid"))
                 .spacing(egui::vec2(2.0, 2.0))
                 .show(ui, |ui| {
                     for m in (0..60u32).step_by(5) {
                         let sel = m == *mm;
-                        let (rect, r) = ui.allocate_exact_size(egui::vec2(38.0, 24.0), Sense::click());
+                        let (rect, r) =
+                            ui.allocate_exact_size(egui::vec2(38.0, 24.0), Sense::click());
                         ui.painter().rect_filled(
                             rect,
                             Rounding::same(6.0),
@@ -3336,7 +3949,15 @@ fn time_select(ui: &mut egui::Ui, p: &Palette, hh: &mut u32, mm: &mut u32) {
     );
 }
 
-fn num_row(ui: &mut egui::Ui, p: &Palette, label: &str, v: &mut u32, min: u32, max: u32, unit: &str) {
+fn num_row(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    label: &str,
+    v: &mut u32,
+    min: u32,
+    max: u32,
+    unit: &str,
+) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).size(12.5).color(p.sub));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -3608,10 +4229,8 @@ fn draw_notify(ctx: &egui::Context, core: &Arc<Core>, w: f32, h: f32, visible: u
         .show(ctx, |ui| {
             for (i, note) in list.iter().enumerate() {
                 let top = (n - 1 - i) as f32 * (NOTIFY_H2 + NOTIFY_GAP);
-                let card = egui::Rect::from_min_size(
-                    egui::pos2(0.0, top),
-                    egui::vec2(w, NOTIFY_H2),
-                );
+                let card =
+                    egui::Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(w, NOTIFY_H2));
                 draw_notify_card(ui, &p, core, note, card, i);
             }
         });
@@ -3653,150 +4272,150 @@ fn draw_notify_card(
         let painter = ui.painter().clone();
         let r = card;
 
-            // ---- 图标徽标：矢量图形表达语义，不依赖字体 ----
-            let badge = Rect::from_min_size(
-                egui::pos2(r.left() + NPAD, r.top() + NPAD),
-                egui::vec2(NBADGE, NBADGE),
-            );
-            painter.rect_filled(badge, Rounding::same(10.0f32), soft);
-            notify_glyph(&painter, badge.center(), n.kind.clone(), accent);
+        // ---- 图标徽标：矢量图形表达语义，不依赖字体 ----
+        let badge = Rect::from_min_size(
+            egui::pos2(r.left() + NPAD, r.top() + NPAD),
+            egui::vec2(NBADGE, NBADGE),
+        );
+        painter.rect_filled(badge, Rounding::same(10.0f32), soft);
+        notify_glyph(&painter, badge.center(), n.kind.clone(), accent);
 
-            // ---- 右上角关闭 ----
-            let close = Rect::from_min_size(
-                egui::pos2(r.right() - NPAD - 20.0, r.top() + NPAD - 2.0),
-                egui::vec2(20.0, 20.0),
-            );
-            let close_resp = ui.interact(close, iid.with("close"), Sense::click());
-            if close_resp.hovered() {
-                painter.rect_filled(close, Rounding::same(6.0f32), p.line);
-            }
-            let cc = close.center();
-            let xs = Stroke::new(
-                1.5f32,
-                if close_resp.hovered() { p.text } else { p.sub },
-            );
-            painter.line_segment(
-                [
-                    egui::pos2(cc.x - 4.2, cc.y - 4.2),
-                    egui::pos2(cc.x + 4.2, cc.y + 4.2),
-                ],
-                xs,
-            );
-            painter.line_segment(
-                [
-                    egui::pos2(cc.x - 4.2, cc.y + 4.2),
-                    egui::pos2(cc.x + 4.2, cc.y - 4.2),
-                ],
-                xs,
-            );
+        // ---- 右上角关闭 ----
+        let close = Rect::from_min_size(
+            egui::pos2(r.right() - NPAD - 20.0, r.top() + NPAD - 2.0),
+            egui::vec2(20.0, 20.0),
+        );
+        let close_resp = ui.interact(close, iid.with("close"), Sense::click());
+        if close_resp.hovered() {
+            painter.rect_filled(close, Rounding::same(6.0f32), p.line);
+        }
+        let cc = close.center();
+        let xs = Stroke::new(1.5f32, if close_resp.hovered() { p.text } else { p.sub });
+        painter.line_segment(
+            [
+                egui::pos2(cc.x - 4.2, cc.y - 4.2),
+                egui::pos2(cc.x + 4.2, cc.y + 4.2),
+            ],
+            xs,
+        );
+        painter.line_segment(
+            [
+                egui::pos2(cc.x - 4.2, cc.y + 4.2),
+                egui::pos2(cc.x + 4.2, cc.y - 4.2),
+            ],
+            xs,
+        );
 
-            // ---- 标题（单行，超长省略） ----
-            let title_x = badge.right() + 11.0;
-            let title = elide_text(ctx, &n.title, 19.0, close.left() - 10.0 - title_x);
-            painter.text(
-                egui::pos2(title_x, badge.center().y),
-                Align2::LEFT_CENTER,
-                title,
-                FontId::proportional(19.0),
-                p.text,
-            );
+        // ---- 标题（单行，超长省略） ----
+        let title_x = badge.right() + 11.0;
+        let title = elide_text(ctx, &n.title, 19.0, close.left() - 10.0 - title_x);
+        painter.text(
+            egui::pos2(title_x, badge.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(19.0),
+            p.text,
+        );
 
-            // ---- 正文（最多两行，超出省略） ----
-            let body_x = r.left() + NPAD;
-            let body_y = badge.bottom() + 12.0;
-            painter.galley(egui::pos2(body_x, body_y), body.clone(), p.sub);
+        // ---- 正文（最多两行，超出省略） ----
+        let body_x = r.left() + NPAD;
+        let body_y = badge.bottom() + 12.0;
+        painter.galley(egui::pos2(body_x, body_y), body.clone(), p.sub);
 
-            // ---- 元信息：到点时刻 + 延迟（弱化，不抢标题） ----
-            let meta_y = body_y + body.size().y + 7.0;
-            let stamp = from_ts(n.planned_at).format("%H:%M").to_string();
-            let meta_font = FontId::proportional(11.0);
-            let lead = match n.kind {
-                NotifyKind::FocusEnd => "专注结束于",
-                NotifyKind::BreakEnd => "休息结束于",
-                NotifyKind::Reminder => "到点",
-            };
-            let g1 = ui.fonts(|f| {
-                f.layout_no_wrap(format!("{lead} {stamp}"), meta_font.clone(), p.faint)
+        // ---- 元信息：到点时刻 + 延迟（弱化，不抢标题） ----
+        let meta_y = body_y + body.size().y + 7.0;
+        let stamp = from_ts(n.planned_at).format("%H:%M").to_string();
+        let meta_font = FontId::proportional(11.0);
+        let lead = match n.kind {
+            NotifyKind::FocusEnd => "专注结束于",
+            NotifyKind::BreakEnd => "休息结束于",
+            NotifyKind::Reminder => "到点",
+        };
+        let g1 =
+            ui.fonts(|f| f.layout_no_wrap(format!("{lead} {stamp}"), meta_font.clone(), p.faint));
+        painter.galley(egui::pos2(body_x, meta_y), g1.clone(), p.faint);
+        let meta_bottom = meta_y + g1.size().y;
+        if n.delay_min() > 0 {
+            let g2 = ui.fonts(|f| {
+                f.layout_no_wrap(
+                    format!("·  延迟 {} 分钟", n.delay_min()),
+                    meta_font.clone(),
+                    p.amber,
+                )
             });
-            painter.galley(egui::pos2(body_x, meta_y), g1.clone(), p.faint);
-            let meta_bottom = meta_y + g1.size().y;
-            if n.delay_min() > 0 {
-                let g2 = ui.fonts(|f| {
-                    f.layout_no_wrap(
-                        format!("·  延迟 {} 分钟", n.delay_min()),
-                        meta_font.clone(),
-                        p.amber,
-                    )
-                });
-                painter.galley(egui::pos2(body_x + g1.size().x + 8.0, meta_y), g2, p.amber);
-            }
+            painter.galley(egui::pos2(body_x + g1.size().x + 8.0, meta_y), g2, p.amber);
+        }
 
-            // ---- 分隔线 + 底部操作区（右对齐，对话框惯例） ----
-            let btn_y = r.bottom() - NPAD - NBTN_H;
-            // 分隔线归入底部操作区：离按钮近、离正文远，视觉上才是一个完整的 footer
-            let div_y = (btn_y - 14.0).max(meta_bottom + 8.0);
-            painter.line_segment(
-                [
-                    egui::pos2(r.left() + NPAD, div_y),
-                    egui::pos2(r.right() - NPAD, div_y),
-                ],
-                Stroke::new(1.0f32, p.line),
-            );
+        // ---- 分隔线 + 底部操作区（右对齐，对话框惯例） ----
+        let btn_y = r.bottom() - NPAD - NBTN_H;
+        // 分隔线归入底部操作区：离按钮近、离正文远，视觉上才是一个完整的 footer
+        let div_y = (btn_y - 14.0).max(meta_bottom + 8.0);
+        painter.line_segment(
+            [
+                egui::pos2(r.left() + NPAD, div_y),
+                egui::pos2(r.right() - NPAD, div_y),
+            ],
+            Stroke::new(1.0f32, p.line),
+        );
 
-            let ok = Rect::from_min_size(
-                egui::pos2(r.right() - NPAD - 94.0, btn_y),
-                egui::vec2(94.0, NBTN_H),
-            );
-            let later = Rect::from_min_size(
-                egui::pos2(ok.left() - 8.0 - 108.0, btn_y),
-                egui::vec2(108.0, NBTN_H),
-            );
+        let ok = Rect::from_min_size(
+            egui::pos2(r.right() - NPAD - 94.0, btn_y),
+            egui::vec2(94.0, NBTN_H),
+        );
+        let later = Rect::from_min_size(
+            egui::pos2(ok.left() - 8.0 - 108.0, btn_y),
+            egui::vec2(108.0, NBTN_H),
+        );
 
-            let ok_resp = ui.interact(ok, iid.with("ok"), Sense::click());
-            let mut ok_fill = p.accent;
-            if ok_resp.hovered() {
-                ok_fill = if p.dark {
-                    ok_fill.gamma_multiply(1.12)
+        let ok_resp = ui.interact(ok, iid.with("ok"), Sense::click());
+        let mut ok_fill = p.accent;
+        if ok_resp.hovered() {
+            ok_fill = if p.dark {
+                ok_fill.gamma_multiply(1.12)
+            } else {
+                ok_fill.gamma_multiply(0.95)
+            };
+        }
+        painter.rect_filled(ok, Rounding::same(9.0f32), ok_fill);
+        painter.text(
+            ok.center(),
+            Align2::CENTER_CENTER,
+            "我已知晓",
+            FontId::proportional(12.5),
+            Color32::WHITE,
+        );
+
+        let later_resp = ui.interact(later, iid.with("later"), Sense::click());
+        painter.rect_filled(later, Rounding::same(9.0f32), p.inset);
+        painter.rect_stroke(
+            later,
+            Rounding::same(9.0f32),
+            Stroke::new(
+                1.0f32,
+                if later_resp.hovered() {
+                    p.faint
                 } else {
-                    ok_fill.gamma_multiply(0.95)
-                };
-            }
-            painter.rect_filled(ok, Rounding::same(9.0f32), ok_fill);
-            painter.text(
-                ok.center(),
-                Align2::CENTER_CENTER,
-                "我已知晓",
-                FontId::proportional(12.5),
-                Color32::WHITE,
-            );
+                    p.line
+                },
+            ),
+        );
+        painter.text(
+            later.center(),
+            Align2::CENTER_CENTER,
+            format!("稍后 {} 分钟", n.snooze_min.max(1)),
+            FontId::proportional(12.5),
+            p.text,
+        );
 
-            let later_resp = ui.interact(later, iid.with("later"), Sense::click());
-            painter.rect_filled(later, Rounding::same(9.0f32), p.inset);
-            painter.rect_stroke(
-                later,
-                Rounding::same(9.0f32),
-                Stroke::new(
-                    1.0f32,
-                    if later_resp.hovered() { p.faint } else { p.line },
-                ),
-            );
-            painter.text(
-                later.center(),
-                Align2::CENTER_CENTER,
-                format!("稍后 {} 分钟", n.snooze_min.max(1)),
-                FontId::proportional(12.5),
-                p.text,
-            );
-
-            if ok_resp.clicked() || close_resp.clicked() {
-                core.lock().dismiss_by_id(&n.id);
-                core::stop_sound();
-                core.repaint();
-            } else if later_resp.clicked() {
-                core.lock().snooze_by_id(&n.id);
-                core::stop_sound();
-                core.repaint();
-            }
+        if ok_resp.clicked() || close_resp.clicked() {
+            core.lock().dismiss_by_id(&n.id);
+            core::stop_sound();
+            core.repaint();
+        } else if later_resp.clicked() {
+            core.lock().snooze_by_id(&n.id);
+            core::stop_sound();
+            core.repaint();
+        }
     }
 }
 
@@ -3859,7 +4478,8 @@ fn wkv(ui: &mut egui::Ui, p: &Palette, k: &str, val: String) {
     ui.add_space(1.0);
 }
 
-fn weather_text_w(ui: &egui::Ui, text: &str, size: f32) -> f32 {    ui.fonts(|f| {
+fn weather_text_w(ui: &egui::Ui, text: &str, size: f32) -> f32 {
+    ui.fonts(|f| {
         f.layout_no_wrap(text.to_string(), FontId::proportional(size), Color32::GRAY)
             .size()
             .x
@@ -3887,7 +4507,11 @@ fn weather_measure(ui: &egui::Ui, v: &WeatherView) -> WeatherLayout {
     } else {
         0.0
     };
-    let desc_x = if has_temp { temp_x + temp_w + WB_GAP } else { temp_x };
+    let desc_x = if has_temp {
+        temp_x + temp_w + WB_GAP
+    } else {
+        temp_x
+    };
     let desc_w = if has_desc {
         weather_text_w(ui, &v.desc, WB_DESC)
     } else {
@@ -3907,7 +4531,12 @@ fn weather_measure(ui: &egui::Ui, v: &WeatherView) -> WeatherLayout {
 fn weather_view(core: &Arc<Core>) -> WeatherView {
     let (data, loading, error, updated) = {
         let s = core.weather.lock().unwrap_or_else(|e| e.into_inner());
-        (s.data.clone(), s.loading, s.error.clone(), s.updated.clone())
+        (
+            s.data.clone(),
+            s.loading,
+            s.error.clone(),
+            s.updated.clone(),
+        )
     };
 
     match data {
@@ -3962,7 +4591,8 @@ fn weather_paint(
     let cy = rect.center().y;
 
     if resp.hovered() || open {
-        ui.painter().rect_filled(rect, Rounding::same(8.0f32), p.inset);
+        ui.painter()
+            .rect_filled(rect, Rounding::same(8.0f32), p.inset);
     }
 
     let icon_rect = Rect::from_min_size(
@@ -4003,13 +4633,7 @@ fn weather_paint(
 }
 
 /// 按天气现象绘制矢量小图标（不依赖字体，避免缺字变方块）。
-fn draw_weather_icon(
-    painter: &egui::Painter,
-    rect: Rect,
-    kind: Kind,
-    p: &Palette,
-    vivid: bool,
-) {
+fn draw_weather_icon(painter: &egui::Painter, rect: Rect, kind: Kind, p: &Palette, vivid: bool) {
     let c = rect.center();
     let cloud = if vivid { p.sub } else { p.faint };
     let sun = if vivid { p.amber } else { p.faint };

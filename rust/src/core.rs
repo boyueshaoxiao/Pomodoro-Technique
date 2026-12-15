@@ -13,7 +13,11 @@ use crate::store;
 /// 未设置环境变量时函数只做一次 getenv，可以留在正式版里。
 pub fn dbg_log(msg: &str) {
     if let Ok(p) = std::env::var("POMODORO_LOG") {
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&p)
+        {
             use std::io::Write;
             let ts = chrono::Local::now().format("%H:%M:%S%.3f");
             let _ = writeln!(f, "{} {}", ts, msg);
@@ -226,7 +230,9 @@ pub fn reconcile_autostart_path() {
     if !enabled {
         return;
     }
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
     let exe_lower = exe.to_string_lossy().to_lowercase();
     let matches = cmd
         .as_deref()
@@ -283,6 +289,8 @@ pub struct State {
     pub editing: Option<usize>,
     /// 已安排的定时关机 / 重启
     pub power: Option<PowerTask>,
+    /// V2.0 任务管理
+    pub tasks: Vec<Task>,
 }
 
 impl State {
@@ -303,6 +311,7 @@ impl State {
             sheet_open: false,
             editing: None,
             power: p.power,
+            tasks: p.tasks,
         };
         me.pomo.running = false;
         me.pomo.end_ts = None;
@@ -322,10 +331,12 @@ impl State {
             pomo.end_ts = None;
         }
         Persist {
+            schema_version: crate::model::current_schema_version(),
             settings: self.settings.clone(),
             reminders: self.reminders.clone(),
             sessions: self.sessions.clone(),
             power: self.power,
+            tasks: self.tasks.clone(),
             pomo,
         }
     }
@@ -431,14 +442,16 @@ impl State {
     /// 0 表示需手动关闭，永不自动消失。稍后提醒会重置 fired_at，故会重新计时。
     /// 返回是否关闭了「当前」通知（仅此时才需要停铃声，避免误停其它通知）。
     pub fn auto_dismiss_expired(&mut self, now_ts: i64) -> bool {
-        let expired = |n: &Notify| {
-            n.auto_close_sec > 0
-                && now_ts >= n.fired_at + n.auto_close_sec as i64
-        };
+        let expired =
+            |n: &Notify| n.auto_close_sec > 0 && now_ts >= n.fired_at + n.auto_close_sec as i64;
         // 当前通知可能连续到期（多条都设了自动关闭），逐个关掉并提升下一条。
         let mut closed_current = false;
         loop {
-            let hit = self.current.as_ref().filter(|c| expired(c)).map(|c| c.id.clone());
+            let hit = self
+                .current
+                .as_ref()
+                .filter(|c| expired(c))
+                .map(|c| c.id.clone());
             match hit {
                 Some(_) => {
                     self.dismiss_current();
@@ -460,6 +473,74 @@ impl State {
             }
         }
         closed_current
+    }
+
+    // ===== V2.0 任务管理（P0）=====
+
+    /// 新建任务，插到列表顶部。返回新任务 id。
+    pub fn add_task(
+        &mut self,
+        title: &str,
+        description: &str,
+        priority: TaskPriority,
+        estimated: u32,
+        due_at: Option<i64>,
+    ) -> String {
+        let mut t = Task::new(title);
+        t.description = description.to_string();
+        t.priority = priority;
+        t.estimated_pomodoros = estimated.max(1);
+        t.due_at = due_at;
+        let id = t.id.clone();
+        self.tasks.insert(0, t);
+        self.dirty = true;
+        id
+    }
+
+    /// 更新任务可编辑字段（P0 不提供编辑入口，供 P1/TODO 复用）。
+    pub fn update_task(
+        &mut self,
+        id: &str,
+        title: &str,
+        description: &str,
+        priority: TaskPriority,
+        estimated: u32,
+        due_at: Option<i64>,
+    ) {
+        if let Some(t) = self.tasks.iter_mut().find(|t| t.id == id) {
+            t.title = title.to_string();
+            t.description = description.to_string();
+            t.priority = priority;
+            t.estimated_pomodoros = estimated.max(1);
+            t.due_at = due_at;
+            t.updated_at = crate::model::to_ts(crate::model::now());
+            self.dirty = true;
+        }
+    }
+
+    /// 删除任务。P0 阶段 sessions 尚不含 task_id，无需处理历史归属。
+    pub fn delete_task(&mut self, id: &str) -> bool {
+        let before = self.tasks.len();
+        self.tasks.retain(|t| t.id != id);
+        if self.tasks.len() != before {
+            self.dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 切换任务状态（维护完成时间，§5.5）。返回是否找到任务。
+    pub fn set_task_status(&mut self, id: &str, status: TaskStatus) -> bool {
+        if let Some(t) = self.tasks.iter_mut().find(|t| t.id == id) {
+            if t.status != status {
+                t.set_status(status);
+                self.dirty = true;
+            }
+            true
+        } else {
+            false
+        }
     }
 
     pub fn today_focus_count(&self) -> u32 {
@@ -915,7 +996,15 @@ pub fn place_window(title: &str, x: i32, y: i32, w: i32, h: i32) -> bool {
         if hwnd.is_null() {
             return false;
         }
-        SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_SHOWWINDOW) != 0
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            w,
+            h,
+            SWP_NOZORDER | SWP_SHOWWINDOW,
+        ) != 0
     }
 }
 
@@ -935,7 +1024,7 @@ pub fn place_window(_title: &str, _x: i32, _y: i32, _w: i32, _h: i32) -> bool {
 pub fn set_taskbar_visibility(title: &str, visible: bool) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
-        SWP_NOMOVE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
     unsafe {
         let h = hwnd_by_title(title);
@@ -1035,7 +1124,15 @@ pub fn bring_to_front(title: &str) -> bool {
         };
         let me = GetCurrentThreadId();
         let attached = fg_tid != 0 && fg_tid != me && AttachThreadInput(me, fg_tid, 1) != 0;
-        SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetWindowPos(
+            h,
+            HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
         BringWindowToTop(h);
         SetForegroundWindow(h);
         SetFocus(h);
@@ -1184,11 +1281,7 @@ pub fn round_window_region(_title: &str, _radius: i32) -> bool {
 pub fn stop_sound() {
     #[cfg(windows)]
     unsafe {
-        windows_sys::Win32::Media::Audio::PlaySoundW(
-            std::ptr::null(),
-            std::ptr::null_mut(),
-            0,
-        );
+        windows_sys::Win32::Media::Audio::PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0);
     }
 }
 
@@ -1269,5 +1362,73 @@ mod tests {
         // manual 是手动关闭模式，再久也不消失
         assert!(!st.auto_dismiss_expired(t + 9999));
         assert_eq!(st.pending_notices().len(), 1);
+    }
+
+    #[test]
+    fn task_crud_and_status_flow() {
+        let mut st = State::from_persist(Persist::default());
+        let id = st.add_task("写方案", "初稿", TaskPriority::High, 3, None);
+        assert_eq!(st.tasks.len(), 1);
+        assert_eq!(st.tasks[0].title, "写方案");
+        assert_eq!(st.tasks[0].priority, TaskPriority::High);
+        assert_eq!(st.tasks[0].estimated_pomodoros, 3);
+        assert!(st.dirty);
+
+        st.dirty = false;
+        assert!(st.set_task_status(&id, TaskStatus::InProgress));
+        assert!(st.tasks[0].completed_at.is_none());
+        assert!(st.set_task_status(&id, TaskStatus::Completed));
+        assert!(st.tasks[0].completed_at.is_some());
+        let done_at = st.tasks[0].completed_at.unwrap();
+        assert!(st.set_task_status(&id, TaskStatus::Archived));
+        assert_eq!(st.tasks[0].status, TaskStatus::Archived);
+        // 离开已完成应清除完成时间（§5.5）
+        assert!(st.tasks[0].completed_at.is_none());
+        let _ = done_at;
+
+        // 重新打开已完成任务：清完成时间、恢复为进行中
+        assert!(st.set_task_status(&id, TaskStatus::Completed));
+        assert!(st.tasks[0].completed_at.is_some());
+        assert!(st.set_task_status(&id, TaskStatus::InProgress));
+        assert!(st.tasks[0].completed_at.is_none());
+        assert!(st.dirty);
+
+        // 更新字段
+        st.update_task(&id, "写方案 v2", "改", TaskPriority::Low, 5, Some(12345));
+        assert_eq!(st.tasks[0].title, "写方案 v2");
+        assert_eq!(st.tasks[0].priority, TaskPriority::Low);
+        assert_eq!(st.tasks[0].estimated_pomodoros, 5);
+        assert_eq!(st.tasks[0].due_at, Some(12345));
+
+        // 删除
+        assert!(st.delete_task(&id));
+        assert!(st.tasks.is_empty());
+        assert!(!st.delete_task(&id));
+    }
+
+    #[test]
+    fn task_defaults_and_serde_compat() {
+        // 默认任务：中优先级 / 1 个番茄 / 待办 / 无完成时间
+        let t = Task::default();
+        assert_eq!(t.priority, TaskPriority::Medium);
+        assert_eq!(t.estimated_pomodoros, 1);
+        assert_eq!(t.status, TaskStatus::Pending);
+        assert!(t.completed_at.is_none());
+
+        // 老数据（无 schema_version、无 tasks）反序列化：补默认值，不丢失旧字段
+        let legacy = r#"{
+            "settings": {"focus_min": 30},
+            "reminders": [],
+            "sessions": [{"ts": 100, "secs": 1800, "title": "专注完成"}],
+            "pomo": {"phase": "Focus", "running": false, "end_ts": null,
+                     "paused_remaining": 1800, "cycle_done": 1, "total_focus": 1}
+        }"#;
+        let p: Persist = serde_json::from_str(legacy).unwrap();
+        assert_eq!(p.schema_version, 1);
+        assert!(p.tasks.is_empty());
+        assert_eq!(p.settings.focus_min, 30);
+        assert_eq!(p.sessions.len(), 1);
+        assert_eq!(p.sessions[0].secs, 1800);
+        assert_eq!(p.pomo.total_focus, 1);
     }
 }

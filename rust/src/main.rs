@@ -100,7 +100,8 @@ fn main() -> eframe::Result<()> {
         core::build_stamp(),
         std::env::current_exe().ok()
     ));
-    let data = store::load();
+    let (data, load_report) = store::load();
+    let boot_notice = load_report.message();
     let core: Arc<core::Core> = core::Core::new(data);
     core::spawn_engine(core.clone());
     weather::spawn(core.clone());
@@ -130,7 +131,7 @@ fn main() -> eframe::Result<()> {
             };
             theme::apply(&cc.egui_ctx, &pal);
             core.attach(cc.egui_ctx.clone());
-            Ok(Box::new(ui::App::new(core.clone())))
+            Ok(Box::new(ui::App::new(core.clone(), boot_notice.clone())))
         }),
     )
 }

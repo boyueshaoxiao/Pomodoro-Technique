@@ -177,8 +177,16 @@ fn urlencode(s: &str) -> String {
 
 /// 环境变量优先：允许直接给经纬度 + 显示名，跳过地理编码。
 fn env_coord(city: &str) -> Option<Coord> {
-    let lat = std::env::var("POMODORO_WEATHER_LAT").ok()?.trim().parse::<f64>().ok()?;
-    let lon = std::env::var("POMODORO_WEATHER_LON").ok()?.trim().parse::<f64>().ok()?;
+    let lat = std::env::var("POMODORO_WEATHER_LAT")
+        .ok()?
+        .trim()
+        .parse::<f64>()
+        .ok()?;
+    let lon = std::env::var("POMODORO_WEATHER_LON")
+        .ok()?
+        .trim()
+        .parse::<f64>()
+        .ok()?;
     let label = std::env::var("POMODORO_WEATHER_PLACE")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -211,8 +219,7 @@ fn resolve(raw: &str) -> Result<Coord, String> {
         .map_err(|e| format!("定位服务不可用：{e}"))?
         .into_string()
         .map_err(|e| format!("读取定位结果失败：{e}"))?;
-    let g: GeoResp =
-        serde_json::from_str(&body).map_err(|e| format!("定位结果解析失败：{e}"))?;
+    let g: GeoResp = serde_json::from_str(&body).map_err(|e| format!("定位结果解析失败：{e}"))?;
     let it = g
         .results
         .and_then(|v| v.into_iter().next())
@@ -263,8 +270,14 @@ fn fetch(coord: Coord) -> Result<Weather, String> {
     let (desc, kind) = describe(c.weathercode);
     let (high, low) = match r.daily {
         Some(d) => (
-            d.temperature_2m_max.first().copied().unwrap_or(c.temperature),
-            d.temperature_2m_min.first().copied().unwrap_or(c.temperature),
+            d.temperature_2m_max
+                .first()
+                .copied()
+                .unwrap_or(c.temperature),
+            d.temperature_2m_min
+                .first()
+                .copied()
+                .unwrap_or(c.temperature),
         ),
         None => (c.temperature, c.temperature),
     };
@@ -302,7 +315,11 @@ fn coord_for(core: &Arc<Core>, city: &str) -> Result<Coord, String> {
             return Ok(c);
         }
     }
-    let key = if city.trim().is_empty() { DEFAULT_CITY } else { city };
+    let key = if city.trim().is_empty() {
+        DEFAULT_CITY
+    } else {
+        city
+    };
     let res = resolve(key);
     let coord = match res {
         Ok(c) => c,

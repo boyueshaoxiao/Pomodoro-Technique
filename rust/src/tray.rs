@@ -101,10 +101,7 @@ pub fn init() -> Option<Tray> {
     let icon = Icon::from_rgba(rgba, w, h).ok()?;
 
     let attrs = TrayIconAttributes {
-        tooltip: Some(format!(
-            "番茄时钟 · 构建 {}",
-            crate::core::build_stamp()
-        )),
+        tooltip: Some(format!("番茄时钟 · 构建 {}", crate::core::build_stamp())),
         menu: Some(Box::new(menu)),
         icon: Some(icon),
         ..Default::default()
